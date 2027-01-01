@@ -3,12 +3,13 @@ import { useLayoutEffect, useSyncExternalStore } from 'react';
 export interface ReadingPreferences {
   fontSize: number;
   pageMargin: number;
+  splitPageMargin: number;
   lineHeight: number;
   paragraphSpacing: number;
 }
 
 export const READING_PREFERENCES_KEY = 'zhiyu-reading-preferences-v1';
-export const DEFAULT_READING_PREFERENCES: ReadingPreferences = { fontSize: 14, pageMargin: 48, lineHeight: 1.95, paragraphSpacing: 18 };
+export const DEFAULT_READING_PREFERENCES: ReadingPreferences = { fontSize: 14, pageMargin: 48, splitPageMargin: 92, lineHeight: 1.95, paragraphSpacing: 18 };
 export const PAGE_MARGIN_SLIDER_MAX = 480;
 export const LINE_HEIGHT_MIN = 1.2;
 export const LINE_HEIGHT_MAX = 3;
@@ -30,6 +31,7 @@ function parsePreferences(value: string | null): ReadingPreferences {
     return {
       fontSize: bounded(candidate.fontSize, 14, 12, 24),
       pageMargin: bounded(candidate.pageMargin, 48, 0, Number.MAX_SAFE_INTEGER),
+      splitPageMargin: bounded(candidate.splitPageMargin, DEFAULT_READING_PREFERENCES.splitPageMargin, 0, Number.MAX_SAFE_INTEGER),
       lineHeight: bounded(candidate.lineHeight, DEFAULT_READING_PREFERENCES.lineHeight, LINE_HEIGHT_MIN, LINE_HEIGHT_MAX, 2),
       paragraphSpacing: bounded(candidate.paragraphSpacing, DEFAULT_READING_PREFERENCES.paragraphSpacing, 0, PARAGRAPH_SPACING_MAX),
     };
@@ -48,6 +50,7 @@ function applyPreferences(value: ReadingPreferences) {
   if (typeof document === 'undefined') return;
   document.documentElement.style.setProperty('--reading-font-size', `${value.fontSize}px`);
   document.documentElement.style.setProperty('--reading-page-margin', `${value.pageMargin}px`);
+  document.documentElement.style.setProperty('--reading-split-page-margin', `${value.splitPageMargin}px`);
   document.documentElement.style.setProperty('--reading-line-height', String(value.lineHeight));
   document.documentElement.style.setProperty('--reading-paragraph-spacing', `${value.paragraphSpacing}px`);
 }
@@ -69,6 +72,7 @@ export function updateReadingPreferences(update: Partial<ReadingPreferences>) {
   preferences = {
     fontSize: bounded(update.fontSize, current.fontSize, 12, 24),
     pageMargin: bounded(update.pageMargin, current.pageMargin, 0, Number.MAX_SAFE_INTEGER),
+    splitPageMargin: bounded(update.splitPageMargin, current.splitPageMargin, 0, Number.MAX_SAFE_INTEGER),
     lineHeight: bounded(update.lineHeight, current.lineHeight, LINE_HEIGHT_MIN, LINE_HEIGHT_MAX, 2),
     paragraphSpacing: bounded(update.paragraphSpacing, current.paragraphSpacing, 0, PARAGRAPH_SPACING_MAX),
   };
@@ -83,6 +87,13 @@ export function useReadingPreferences() {
   return {
     preferences: current,
     setPreferences: updateReadingPreferences,
-    resetPreferences: () => updateReadingPreferences(DEFAULT_READING_PREFERENCES),
+    resetPreferences: (split = false) => updateReadingPreferences({
+      fontSize: DEFAULT_READING_PREFERENCES.fontSize,
+      lineHeight: DEFAULT_READING_PREFERENCES.lineHeight,
+      paragraphSpacing: DEFAULT_READING_PREFERENCES.paragraphSpacing,
+      ...(split
+        ? { splitPageMargin: DEFAULT_READING_PREFERENCES.splitPageMargin }
+        : { pageMargin: DEFAULT_READING_PREFERENCES.pageMargin }),
+    }),
   };
 }

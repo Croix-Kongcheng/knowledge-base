@@ -320,7 +320,7 @@ export async function scanImportFiles(input: File[], options: ImportOptions = {}
 interface LinkResolution { path?: string; private?: boolean; ambiguous?: boolean; target: string }
 interface SourceEdit { start: number; end: number; value: string }
 
-/** Import selected entry notes and, optionally, one level of outgoing note links. */
+/** Import selected entries with their attachments and, optionally, one outgoing link hop. */
 export async function parseImportSource(source: ImportSource,
   options: ImportOptions & { entryPaths?: string[]; includeLinkedNotes?: boolean } = {}): Promise<ImportResult> {
   const state = sourceStates.get(source);
@@ -421,16 +421,17 @@ export async function parseImportSource(source: ImportSource,
     const frontmatter = readFrontmatter(text);
     const links = collectImportLinks(frontmatter.body).map(link => ({ link, resolved: resolve(link.target, file.path) }));
     linksByPath.set(pathKey(file.path), links);
+    const isEntry = entryKeys.has(pathKey(file.path));
     for (const { resolved } of links) {
       if (!resolved.path) continue;
       const related = allFiles.get(pathKey(resolved.path))!;
       if (NOTE_EXTENSION.test(related.path)) {
-        // Only explicitly selected entries expand the note set. Related notes
-        // are still parsed for their own attachments, never for another hop.
-        if (options.includeLinkedNotes && entryKeys.has(pathKey(file.path)) && !queued.has(pathKey(related.path))) {
+        // A linked note is the final hop, whether its outgoing links point to
+        // more notes or to attachments. Only selected entries expand this set.
+        if (options.includeLinkedNotes && isEntry && !queued.has(pathKey(related.path))) {
           reserve(related); queue.push(related); queued.add(pathKey(related.path));
         }
-      } else reserve(related);
+      } else if (!options.includeLinkedNotes || isEntry) reserve(related);
     }
     const inlineTags = [...frontmatter.body.matchAll(/(?:^|\s)#([\p{L}\p{N}_\-/]+)/gu)].map(match => match[1]);
     notes.push({ id: idFor(file.path, state.noteIds), title: basename(file.path).replace(NOTE_EXTENSION, ''),
@@ -454,10 +455,11 @@ export async function parseImportSource(source: ImportSource,
       }
       const linked = resolved.path && notesByPath.get(pathKey(resolved.path));
       const attachment = resolved.path && allFiles.get(pathKey(resolved.path));
-      // A second-hop note is deliberately outside this import, not a missing
-      // file. Keep its original link and do not ask users to import it anyway.
-      if (!linked && attachment && NOTE_EXTENSION.test(attachment.path)
-        && options.includeLinkedNotes && !entryKeys.has(pathKey(note.path!))) continue;
+      // Dependencies of a linked-only note are intentionally outside this
+      // import, including missing or ambiguous targets. Reuse targets already
+      // selected by any entry; never add or warn about another outgoing hop.
+      if (options.includeLinkedNotes && !entryKeys.has(pathKey(note.path!))
+        && (!resolved.path || !selected.has(pathKey(resolved.path)))) continue;
       if (!resolved.path || (!linked && attachment && NOTE_EXTENSION.test(attachment.path))) {
         report.unresolvedLinks++;
         missing.add(resolved.ambiguous
@@ -469,7 +471,12 @@ export async function parseImportSource(source: ImportSource,
       let label = link.label;
       let embedded = link.embedded;
       if (linked) {
-        target = `#note/${linked.id}`;
+        const hash = link.target.indexOf('#');
+        const anchor = hash < 0 ? '' : decodeTarget(link.target.slice(hash + 1)).trim();
+        // A block ID is not a heading. Retain its original syntax until the
+        // reader supports block references instead of linking a wrong section.
+        if (anchor.startsWith('^')) continue;
+        target = `#note/${encodeURIComponent(linked.id)}${anchor ? `#${encodeURIComponent(anchor)}` : ''}`;
         label ||= linked.title;
         embedded = false;
       } else if (attachment) {

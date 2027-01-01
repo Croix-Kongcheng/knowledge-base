@@ -12,11 +12,16 @@ import { fileURLToPath } from 'node:url';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { createReadingService } from './reading.mjs';
 import { remapImportedNoteLinks } from './import-links.mjs';
+import { createAnnotationService } from './annotations.mjs';
+import { createAssistantService } from './assistant.mjs';
 
 const scrypt = promisify(scryptCallback);
 const gzipAsync = promisify(gzip);
 const brotliAsync = promisify(brotliCompress);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// Native dotenv loading preserves environment variables supplied by systemd.
+try { process.loadEnvFile(path.join(ROOT, '.env')); }
+catch (error) { if (error.code !== 'ENOENT') throw error; }
 const ADMIN_ID = 'workspace-administrator';
 const ADMIN_EMAIL = 'admin@example.com';
 const ADMIN_NAME = 'Project Admin';
@@ -745,10 +750,36 @@ export async function createKnowledgeServer(options = {}) {
   }
   await removeOrphanedAssets();
 
+  const annotations = createAnnotationService(db, { ApiError, queryNote });
+  const assistant = createAssistantService(db, { ApiError, transaction, queryNote, noteOutput, cleanNote,
+    directoryState, assertNoteDestination, validateReferences, updateReferences, folderPath, directoryName, annotations }, options.assistant);
+
   async function api(request, response, url) {
     const method = request.method || 'GET';
     if (method !== 'GET' && method !== 'HEAD') checkOrigin(request);
     const pathname = url.pathname;
+    if (pathname.startsWith('/api/assistant')) {
+      const user = requireUser(request);
+      if (method === 'GET' && pathname === '/api/assistant') return json(response, 200, assistant.state(user), { private: true });
+      if (method === 'POST' && pathname === '/api/assistant/chat') return assistant.chat(user, await readJson(request, 80000), response);
+      if (method === 'POST' && pathname === '/api/assistant/stop') { assistant.stop(user); return json(response, 200, { stopped: true }); }
+      if (method === 'DELETE' && pathname === '/api/assistant/messages') { assistant.clear(user); return json(response, 200, { cleared: true }); }
+      if (method === 'DELETE' && pathname === '/api/assistant/memory') { assistant.forget(user, url.searchParams.get('key') || ''); return json(response, 200, { cleared: true }); }
+      const undoMatch = /^\/api\/assistant\/actions\/([^/]+)\/undo$/.exec(pathname);
+      if (method === 'POST' && undoMatch) return json(response, 200, assistant.undo(user, undoMatch[1]));
+      throw new ApiError(404, 'AI 接口不存在。', 'NOT_FOUND');
+    }
+    const annotationMatch = /^\/api\/notes\/([^/]+)\/annotations(?:\/([^/]+))?$/.exec(pathname);
+    if (annotationMatch) {
+      const user = requireUser(request);
+      const noteId = assertId(decodeURIComponent(annotationMatch[1]));
+      const id = annotationMatch[2] ? assertId(decodeURIComponent(annotationMatch[2])) : undefined;
+      if (method === 'GET' && !id) return json(response, 200, { annotations: annotations.list(user.id, noteId) }, { private: true });
+      if (method === 'POST' && !id) return json(response, 201, { annotation: annotations.save(user.id, noteId, await readJson(request, 200000)) });
+      if (method === 'PATCH' && id) return json(response, 200, { annotation: annotations.save(user.id, noteId, await readJson(request, 200000), id) });
+      if (method === 'DELETE' && id) { const body = await readJson(request, 1024); annotations.remove(user.id, noteId, id, body.revision); return json(response, 200, { removed: true }); }
+      throw new ApiError(405, '不支持的批注操作。', 'METHOD_NOT_ALLOWED');
+    }
     if (method === 'GET' && pathname === '/api/health') return json(response, 200, { ok: true });
     if (method === 'GET' && pathname === '/api/session') {
       return json(response, 200, { user: publicUser(currentUser(request)), needsAdminSetup: !administrator().password_hash });

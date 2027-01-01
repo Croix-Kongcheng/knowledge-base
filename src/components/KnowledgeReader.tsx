@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { ArrowLeft, ChevronRight, FileText, Folder, Link2, List, LoaderCircle, LockKeyhole, PanelRightClose, PencilLine, Star, Trash2, UsersRound } from 'lucide-react';
+import { ArrowLeft, ChevronRight, FileText, Folder, Link2, List, LoaderCircle, LockKeyhole, PanelRightClose, PencilLine, Star, Trash2, UsersRound, X } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -9,12 +9,25 @@ import type { ImportedNote } from '../lib/importer';
 import { getFolderPath } from '../lib/library';
 import { assetIdFromReference, useAssetUrl } from '../lib/assets';
 import { apiRequest } from '../lib/api';
+import { prepareNoteMarkdown } from '../lib/renderLinks';
+import { parseNoteLocation } from '../lib/noteLocation';
+import MarkdownCodeBlock from './MarkdownCodeBlock';
+import NoteAnnotations from './NoteAnnotations';
+import NoteExportMenu from './NoteExportMenu';
 
 interface KnowledgeReaderProps {
+  userId?: string;
   tabs?: ReactNode;
+  ariaLabel?: string;
+  headingPrefix?: string;
+  compact?: boolean;
+  closeLabel?: string;
+  closeIcon?: 'back' | 'close';
   note: ImportedNote;
   notes: ImportedNote[];
-  onOpenNote: (id: string) => void;
+  anchor?: string;
+  onOpenNote: (id: string, heading?: string) => void;
+  onOpenRelatedNote?: (id: string, heading?: string) => void;
   onClose: () => void;
   favorite: boolean;
   onToggleFavorite: () => void;
@@ -51,7 +64,7 @@ function headingsFrom(content: string): Heading[] {
       return;
     }
     if (fence) return;
-    const match = line.match(/^\s{0,3}(#{1,3})\s+(.+?)\s*#*\s*$/);
+    const match = line.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
     const setext = !match && line.trim() ? lines[index + 1]?.match(/^\s{0,3}(=+|-+)\s*$/) : null;
     if (!match && !setext) return;
     const title = plainText(match ? match[2] : line);
@@ -81,23 +94,35 @@ function ReaderImage({ src, alt, ...props }: ComponentProps<'img'>) {
 }
 
 interface ReaderLinkProps extends ComponentProps<'a'> {
-  onOpenNote: (id: string) => void;
+  onOpenNote: (id: string, heading?: string) => void;
+  onOpenRelatedNote?: (id: string, heading?: string) => void;
   onHeading: (anchor: string) => void;
+  currentNoteId: string;
 }
 
-function ReaderLink({ href, children, onOpenNote, onHeading, ...props }: ReaderLinkProps) {
+function ReaderLink({ href, children, onOpenNote, onOpenRelatedNote, onHeading, currentNoteId, ...props }: ReaderLinkProps) {
   const asset = useAssetUrl(href);
   const isAsset = Boolean(assetIdFromReference(href));
   const external = /^https?:/i.test(href || '');
+  const target = !isAsset && href?.startsWith('#note/') ? parseNoteLocation(href) : null;
+  const canOpenRelated = Boolean(onOpenRelatedNote && target?.id && target.id !== currentNoteId);
   return <a {...props} href={isAsset ? asset.url : href}
     target={external ? '_blank' : undefined} rel={external ? 'noopener noreferrer' : undefined}
     download={isAsset ? asset.filename || true : href?.startsWith('data:') ? true : undefined}
-    aria-busy={isAsset && asset.loading ? true : undefined} title={isAsset ? asset.error || (asset.loading ? '正在读取附件…' : asset.filename) : props.title}
+    aria-busy={isAsset && asset.loading ? true : undefined} title={isAsset ? asset.error || (asset.loading ? '正在读取附件…' : asset.filename) : props.title ?? (canOpenRelated ? '左键跳转，右键在右侧阅读' : undefined)}
+    onContextMenu={event => {
+      if (!canOpenRelated || !target?.id || !onOpenRelatedNote) { props.onContextMenu?.(event); return; }
+      event.preventDefault();
+      onOpenRelatedNote(target.id, target.heading);
+    }}
     onClick={event => {
       if (isAsset) { if (!asset.url) event.preventDefault(); return; }
       if (href?.startsWith('#note/')) {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
         event.preventDefault();
-        try { onOpenNote(decodeURIComponent(href.slice(6))); } catch { onOpenNote(href.slice(6)); }
+        const target = parseNoteLocation(href);
+        if (target.id === currentNoteId && target.heading) onHeading(target.heading);
+        else if (target.id) onOpenNote(target.id, target.heading);
       } else if (href?.startsWith('#')) {
         event.preventDefault();
         let target = href.slice(1);
@@ -107,7 +132,7 @@ function ReaderLink({ href, children, onOpenNote, onHeading, ...props }: ReaderL
     }}>{children}{isAsset && asset.error ? <span className="kr-asset-state">（{asset.error}）</span> : null}</a>;
 }
 
-export default function KnowledgeReader({ tabs, note, notes, onOpenNote, onClose, favorite, onToggleFavorite, canEdit, canDelete, canManageSharing, collaborative, onEdit, onDelete, onToggleSharing }: KnowledgeReaderProps) {
+export default function KnowledgeReader({ userId, tabs, ariaLabel = '知识库阅读区', headingPrefix = '', compact = false, closeLabel = '返回知识库', closeIcon = 'back', note, notes, anchor = '', onOpenNote, onOpenRelatedNote, onClose, favorite, onToggleFavorite, canEdit, canDelete, canManageSharing, collaborative, onEdit, onDelete, onToggleSharing }: KnowledgeReaderProps) {
   const [tocMode, setTocMode] = useState<'auto' | 'open' | 'closed'>('auto');
   const [wideReader, setWideReader] = useState(false);
   const [activeHeading, setActiveHeading] = useState('');
@@ -117,19 +142,29 @@ export default function KnowledgeReader({ tabs, note, notes, onOpenNote, onClose
   const [backlinksReady, setBacklinksReady] = useState(false);
   const openNoteRef = useRef(onOpenNote);
   openNoteRef.current = onOpenNote;
-  const openLinkedNote = useCallback((id: string) => openNoteRef.current(id), []);
+  const openLinkedNote = useCallback((id: string, heading?: string) => openNoteRef.current(id, heading), []);
+  const openRelatedNoteRef = useRef(onOpenRelatedNote);
+  openRelatedNoteRef.current = onOpenRelatedNote;
+  const openRelatedLinkedNote = useCallback((id: string, heading?: string) => openRelatedNoteRef.current?.(id, heading), []);
+  const supportsRelatedNotes = Boolean(onOpenRelatedNote);
   const sharingPending = useRef(false);
   const currentNoteId = useRef(note.id);
   currentNoteId.current = note.id;
   useEffect(() => { setSharingError(''); }, [note.id]);
   const articleRef = useRef<HTMLElement>(null);
   const readerRef = useRef<HTMLElement>(null);
-  const showToc = tocMode === 'open' || (tocMode === 'auto' && wideReader);
+  const showToc = tocMode === 'open' || (tocMode === 'auto' && wideReader && !compact);
+  const outlineId = `${headingPrefix}kr-document-outline`;
   const displayContent = useMemo(() => {
     const firstHeading = note.content.match(/^(?:[ \t]*\r?\n)*#\s+(.+)\r?(?:\n|$)/);
     return firstHeading && plainText(firstHeading[1]) === plainText(note.title) ? note.content.slice(firstHeading[0].length).trimStart() : note.content;
   }, [note.content, note.title]);
-  const headings = useMemo(() => headingsFrom(displayContent), [displayContent]);
+  const headings = useMemo(() => headingsFrom(displayContent).map(heading => ({ ...heading, id: `${headingPrefix}${heading.id}` })), [displayContent, headingPrefix]);
+  const findHeading = useCallback((target: string) => headings.find(heading => heading.id === target
+    || heading.id === `${headingPrefix}${target}`
+    || heading.id === `${headingPrefix}kr-${slug(target)}`
+    || heading.title === target), [headings, headingPrefix]);
+  const linkedContent = useMemo(() => prepareNoteMarkdown(displayContent, note, notes), [displayContent, note, notes]);
   const headingByLine = useMemo(() => new Map(headings.map(heading => [heading.line, heading.id])), [headings]);
   const folder = getFolderPath(note);
   useEffect(() => {
@@ -162,7 +197,7 @@ export default function KnowledgeReader({ tabs, note, notes, onOpenNote, onClose
 
   useEffect(() => {
     setActiveHeading('');
-    const elements = articleRef.current?.querySelectorAll<HTMLElement>('h1[id],h2[id],h3[id]');
+    const elements = articleRef.current?.querySelectorAll<HTMLElement>('h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]');
     if (!elements?.length || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(entries => {
       const visible = entries.filter(entry => entry.isIntersecting);
@@ -173,9 +208,22 @@ export default function KnowledgeReader({ tabs, note, notes, onOpenNote, onClose
   }, [note.id, headings]);
 
   const goToHeading = useCallback((id: string) => {
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // A note can be displayed in both panes. Resolve within this article so a
+    // heading link never scrolls the other pane's copy of the same heading.
+    const element = Array.from(articleRef.current?.querySelectorAll<HTMLElement>('h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]') || [])
+      .find(heading => heading.id === id);
+    if (!element) return;
+    element.scrollIntoView({ behavior: 'smooth', block: 'start' });
     setActiveHeading(id);
   }, []);
+
+  useEffect(() => {
+    if (!anchor) return;
+    const heading = findHeading(anchor);
+    if (!heading) return;
+    const frame = requestAnimationFrame(() => goToHeading(heading.id));
+    return () => cancelAnimationFrame(frame);
+  }, [note.id, anchor, findHeading, goToHeading]);
 
   const toggleSharing = async () => {
     if (!canManageSharing || sharingPending.current) return;
@@ -200,16 +248,20 @@ export default function KnowledgeReader({ tabs, note, notes, onOpenNote, onClose
               h1: ({ node, ...props }) => <h1 {...props} id={headingByLine.get(node?.position?.start.line || 0)}/>,
               h2: ({ node, ...props }) => <h2 {...props} id={headingByLine.get(node?.position?.start.line || 0)}/>,
               h3: ({ node, ...props }) => <h3 {...props} id={headingByLine.get(node?.position?.start.line || 0)}/>,
+              h4: ({ node, ...props }) => <h4 {...props} id={headingByLine.get(node?.position?.start.line || 0)}/>,
+              h5: ({ node, ...props }) => <h5 {...props} id={headingByLine.get(node?.position?.start.line || 0)}/>,
+              h6: ({ node, ...props }) => <h6 {...props} id={headingByLine.get(node?.position?.start.line || 0)}/>,
               table: ({ node: _node, ...props }) => <div className="kr-table-wrap"><table {...props}/></div>,
+              pre: ({ node: _node, ...props }) => <MarkdownCodeBlock {...props}/>,
               img: ({ node: _node, ...props }) => <ReaderImage {...props}/>,
-              a: ({ node: _node, ...props }) => <ReaderLink {...props} onOpenNote={openLinkedNote} onHeading={target => {
-                const heading = headings.find(item => item.id === target || item.id === `kr-${slug(target)}` || item.title === target);
+              a: ({ node: _node, ...props }) => <ReaderLink {...props} currentNoteId={note.id} onOpenNote={openLinkedNote} onOpenRelatedNote={supportsRelatedNotes ? openRelatedLinkedNote : undefined} onHeading={target => {
+                const heading = findHeading(target);
                 if (heading) goToHeading(heading.id);
               }}/>,
-            }}>{displayContent}</ReactMarkdown>
-  ), [displayContent, headingByLine, headings, goToHeading, openLinkedNote]);
+            }}>{linkedContent}</ReactMarkdown>
+  ), [linkedContent, note.id, headingByLine, findHeading, goToHeading, openLinkedNote, openRelatedLinkedNote, supportsRelatedNotes]);
 
-  return <section ref={readerRef} className={`kr-reader ${showToc ? 'kr-with-toc' : ''}`} aria-label="知识库阅读区">
+  return <section ref={readerRef} className={`kr-reader ${showToc ? 'kr-with-toc' : ''} ${compact ? 'kr-compact' : ''}`} aria-label={ariaLabel}>
     <style>{`
       .kr-reader{background:var(--reader-bg,var(--surface,#fff));border:1px solid var(--border,#e9e7ee);border-radius:14px;min-height:calc(100dvh - 146px);min-width:0;color:var(--text-primary,#34323b);overflow:clip;container:knowledge-reader / inline-size}
       .kr-tabbar{height:46px;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:0 15px;border-bottom:1px solid var(--border,#e9e7ee);background:var(--surface-secondary,#f7f6f9)}
@@ -258,10 +310,13 @@ export default function KnowledgeReader({ tabs, note, notes, onOpenNote, onClose
       .kr-backlinks p{font-size:12px;color:var(--text-muted,#96929f);margin:0;line-height:1.8}.kr-status{display:flex;justify-content:flex-end;gap:15px;padding:9px 19px;border-top:1px solid var(--border,#e9e7ee);font-size:12px;color:var(--text-muted,#96929f);font-variant-numeric:tabular-nums;background:var(--surface-secondary,#f7f6f9)}
       @container knowledge-reader (min-width:1040px){.kr-with-toc .kr-workspace{grid-template-columns:minmax(0,1fr) 224px}.kr-with-toc .kr-document{grid-row:1}.kr-toc{grid-column:2;grid-row:1;border-left:1px solid var(--border,#e9e7ee);border-bottom:0;margin:31px 0 28px;padding:0 15px;align-self:start;position:sticky;top:25px;max-height:calc(100dvh - 80px)}}
       @container knowledge-reader (max-width:600px){.kr-reader{border-radius:10px}.kr-document{padding-top:25px;padding-bottom:20px}.kr-breadcrumbs{padding:13px 20px 0}.kr-tabbar{padding:0 9px;gap:7px}.kr-tab{padding:0 11px}.kr-actions{gap:2px}.kr-reader .kr-command{padding:0 6px}.kr-command>span{display:none}.kr-status{gap:12px;padding:9px 13px;flex-wrap:wrap}.kr-meta{margin-bottom:25px}.kr-toc{margin-left:20px;margin-right:20px}}
+      .kr-reader.kr-compact .kr-document{padding-left:min(var(--reading-page-margin,48px),max(12px,calc((100cqw - 240px)/2)));padding-right:min(var(--reading-page-margin,48px),max(12px,calc((100cqw - 240px)/2)))}
+      .kr-reader.kr-compact .kr-tabbar{padding-left:9px;padding-right:9px;gap:6px}.kr-reader.kr-compact .kr-tabbar-left{gap:5px}.kr-reader.kr-compact .kr-tab{padding-left:10px;padding-right:10px}.kr-reader.kr-compact .kr-actions{gap:2px}.kr-reader.kr-compact .kr-command{padding-left:6px;padding-right:6px}.kr-reader.kr-compact .kr-command>span{display:none}
+      .kr-reader.kr-compact .kr-breadcrumbs{padding-left:16px;padding-right:16px}.kr-reader.kr-compact .kr-toc{margin-left:16px;margin-right:16px}.kr-reader.kr-compact .kr-permissions{gap:8px;padding:10px}.kr-reader.kr-compact .kr-status{flex-wrap:wrap;gap:8px 12px;padding-left:12px;padding-right:12px}
     `}</style>
     <header className="kr-tabbar">
-      <div className="kr-tabbar-left"><button type="button" className="kr-icon" onClick={onClose} aria-label="返回知识库" title="返回知识库"><ArrowLeft size={17}/></button>{tabs || <div className="kr-tab"><FileText size={15}/><span>{note.title}</span></div>}</div>
-      <div className="kr-actions">{canEdit && <button type="button" className="kr-command" onClick={onEdit} aria-label="编辑笔记" title="编辑笔记"><PencilLine size={15}/><span>编辑</span></button>}{canDelete && <button type="button" className="kr-icon kr-delete" onClick={onDelete} aria-label="删除笔记" title="删除笔记"><Trash2 size={16}/></button>}<button type="button" className={`kr-icon ${favorite ? 'kr-favorited' : ''}`} onClick={onToggleFavorite} aria-label={favorite ? '取消收藏当前笔记' : '收藏当前笔记'} title={favorite ? '取消收藏' : '收藏'}><Star size={17} fill={favorite ? 'currentColor' : 'none'}/></button><button type="button" className="kr-icon" onClick={() => setTocMode(showToc ? 'closed' : 'open')} aria-label={showToc ? '收起文档大纲' : '展开文档大纲'} aria-expanded={showToc} aria-controls="kr-document-outline" title="文档大纲">{showToc ? <PanelRightClose size={17}/> : <List size={17}/>}</button></div>
+      <div className="kr-tabbar-left"><button type="button" className="kr-icon" onClick={onClose} aria-label={closeLabel} title={closeLabel}>{closeIcon === 'close' ? <X size={17}/> : <ArrowLeft size={17}/>}</button>{tabs || <div className="kr-tab"><FileText size={15}/><span>{note.title}</span></div>}</div>
+      <div className="kr-actions"><NoteExportMenu key={note.id} note={note} articleRef={articleRef}/>{canEdit && <button type="button" className="kr-command" onClick={onEdit} aria-label="编辑笔记" title="编辑笔记"><PencilLine size={15}/><span>编辑</span></button>}{canDelete && <button type="button" className="kr-icon kr-delete" onClick={onDelete} aria-label="删除笔记" title="删除笔记"><Trash2 size={16}/></button>}<button type="button" className={`kr-icon ${favorite ? 'kr-favorited' : ''}`} onClick={onToggleFavorite} aria-label={favorite ? '取消收藏当前笔记' : '收藏当前笔记'} title={favorite ? '取消收藏' : '收藏'}><Star size={17} fill={favorite ? 'currentColor' : 'none'}/></button><button type="button" className="kr-icon" onClick={() => setTocMode(showToc ? 'closed' : 'open')} aria-label={showToc ? '收起文档大纲' : '展开文档大纲'} aria-expanded={showToc} aria-controls={outlineId} title="文档大纲">{showToc ? <PanelRightClose size={17}/> : <List size={17}/>}</button></div>
     </header>
     <div className="kr-breadcrumbs"><span>知识库</span><ChevronRight size={12}/>{folder && <><span className="kr-path">{folder.replace(/\//g, ' / ')}</span><ChevronRight size={12}/></>}<span>{note.title}</span></div>
     <div className="kr-workspace">
@@ -279,12 +334,13 @@ export default function KnowledgeReader({ tabs, note, notes, onOpenNote, onClose
         <article className="kr-markdown" ref={articleRef}>
           {renderedMarkdown}
         </article>
+        <NoteAnnotations key={`${userId}:${note.id}`} noteId={note.id} revision={note.revision} userId={userId} articleRef={articleRef} contentKey={linkedContent}/>
         {note.tags.length > 0 && <div className="kr-tags" aria-label="笔记标签">{note.tags.map(tag => <span key={tag}># {tag}</span>)}</div>}
         <section className="kr-backlinks" aria-label="反向链接"><h2><Link2 size={16}/>反向链接<span>{backlinks.length.toLocaleString('zh-CN')}</span></h2>
           {backlinks.length > 0 ? <div className="kr-backlinks-list">{backlinks.map(link => <button type="button" key={link.id} onClick={() => onOpenNote(link.id)}><FileText size={15}/><span>{link.title}<small>{getFolderPath(link) || '知识库根目录'}</small></span></button>)}</div> : <p>{backlinksReady?'还没有其他笔记链接到这里。':'正在读取反向链接…'}</p>}
         </section>
       </div>
-      {showToc && <aside id="kr-document-outline" className="kr-toc" aria-label="文档大纲"><div className="kr-toc-title"><List size={14}/>文档大纲</div>{headings.length ? <nav>{headings.map(heading => <button type="button" key={heading.id} className={activeHeading === heading.id ? 'kr-current' : ''} style={{ paddingLeft: 7 + (heading.level - 1) * 12 }} onClick={() => goToHeading(heading.id)}>{heading.title}</button>)}</nav> : <p className="kr-toc-empty">这篇笔记还没有标题。</p>}</aside>}
+      {showToc && <aside id={outlineId} className="kr-toc" aria-label="文档大纲"><div className="kr-toc-title"><List size={14}/>文档大纲</div>{headings.length ? <nav>{headings.map(heading => <button type="button" key={heading.id} className={activeHeading === heading.id ? 'kr-current' : ''} style={{ paddingLeft: 7 + (heading.level - 1) * 12 }} onClick={() => goToHeading(heading.id)}>{heading.title}</button>)}</nav> : <p className="kr-toc-empty">这篇笔记还没有标题。</p>}</aside>}
     </div>
     <footer className="kr-status"><span>{backlinks.length.toLocaleString('zh-CN')} 条反向链接</span><span>{wordCount.toLocaleString('zh-CN')} 字</span><span>{note.content.length.toLocaleString('zh-CN')} 个字符</span></footer>
   </section>;

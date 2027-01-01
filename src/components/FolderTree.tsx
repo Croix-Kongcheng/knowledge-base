@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronRight, ChevronsDownUp, Crosshair, FilePlus2, FileText, Folder, FolderOpen, FolderPlus, LoaderCircle, PencilLine, Search, Trash2, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronsDownUp, Copy, Crosshair, FilePlus2, FileText, Folder, FolderOpen, FolderPlus, LoaderCircle, PencilLine, Search, Trash2, X } from 'lucide-react';
 import type { ImportedNote } from '../lib/importer';
 import { buildFolderTree, comparePaths, getFolderPath, getNotePath, type FolderNode } from '../lib/library';
 
@@ -28,6 +28,7 @@ interface FolderTreeProps {
   onDeleteFolder?: (path: string) => void;
   onRenameNote?: (id: string, name: string) => Promise<void>;
   onDeleteNote?: (id: string) => void;
+  onCopyPath?: (path: string) => void;
 }
 
 const NOTE_DRAG_TYPE = 'application/x-zhiyu-note';
@@ -52,7 +53,7 @@ const renamedPath = (path: string, previous: string, next: string) => {
     ? [...next.split('/'), ...parts.slice(prefix.length)].join('/') : path;
 };
 
-export default function FolderTree({ notes, selectedPath, onSelect, onOpenNote, onPinNote, activeNoteId, browseOnly = false, showToolbar = false, canMoveNote, onMoveNote, extraFolders, canCreate = false, canRenameFolder, canDeleteFolder, canRenameNote, canDeleteNote, onCreateNote, onCreateFolder, onRenameFolder, onDeleteFolder, onRenameNote, onDeleteNote }: FolderTreeProps) {
+export default function FolderTree({ notes, selectedPath, onSelect, onOpenNote, onPinNote, activeNoteId, browseOnly = false, showToolbar = false, canMoveNote, onMoveNote, extraFolders, canCreate = false, canRenameFolder, canDeleteFolder, canRenameNote, canDeleteNote, onCreateNote, onCreateFolder, onRenameFolder, onDeleteFolder, onRenameNote, onDeleteNote, onCopyPath }: FolderTreeProps) {
   const folders = useMemo(() => buildFolderTree(notes, extraFolders?.map(folder => folder.path)), [notes, extraFolders]);
   const rootNotes = useMemo(() => notes.filter(note => !getFolderPath(note)).sort((a, b) => comparePaths(a.title, b.title)), [notes]);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
@@ -83,7 +84,7 @@ export default function FolderTree({ notes, selectedPath, onSelect, onOpenNote, 
   const editBusyRef = useRef(false);
   const editSequence = useRef(0);
   const editInput = useRef<HTMLInputElement>(null);
-  const hasActions = Boolean(onCreateNote || onCreateFolder || onRenameFolder || onDeleteFolder || onRenameNote || onDeleteNote);
+  const hasActions = Boolean(onCreateNote || onCreateFolder || onRenameFolder || onDeleteFolder || onRenameNote || onDeleteNote || onCopyPath);
 
   const stopHover = () => {
     if (hoverRef.current) clearTimeout(hoverRef.current.timer);
@@ -488,14 +489,26 @@ export default function FolderTree({ notes, selectedPath, onSelect, onOpenNote, 
   const menuTarget = menu?.target;
   const menuNote = menuTarget?.kind === 'note' ? notes.find(note => note.id === menuTarget.id) : undefined;
   const menuBusy = editBusy || Boolean(pendingMoveId);
+  const copyPathItems = menu && onCopyPath && menu.target.kind !== 'root' ? [{
+    label: '复制路径', Icon: Copy, disabled: menu.target.kind === 'note' && !menuNote, hint: '',
+    run: () => {
+      const path = menu.target.kind === 'folder' ? menu.target.path : menuNote ? getNotePath(menuNote).replace(/\.(?:md|markdown)$/i, '') : '';
+      if (!path) return;
+      onCopyPath(path);
+      setMenu(null);
+      restoreFocus(menu.origin);
+    },
+  }] : [];
   const menuItems = menu ? menu.target.kind === 'note' ? [
     { label: '重命名', Icon: PencilLine, disabled: menuBusy || !menuNote || !canRenameNote?.(menuNote) || !onRenameNote, hint: '你没有重命名这篇笔记的权限。', run: () => beginEdit('rename-note', menu) },
+    ...copyPathItems,
     { label: '删除笔记', Icon: Trash2, disabled: menuBusy || !menuNote || !canDeleteNote?.(menuNote) || !onDeleteNote, hint: '仅作者可以删除这篇笔记。', run: () => { setMenu(null); if (menuNote) onDeleteNote?.(menuNote.id); } },
   ] : [
     { label: '新建笔记', Icon: FilePlus2, disabled: menuBusy || !canCreate || !onCreateNote, hint: !canCreate ? '登录后可新建笔记。' : '暂时无法新建笔记。', run: () => beginEdit('create-note', menu) },
     { label: '新建文件夹', Icon: FolderPlus, disabled: menuBusy || !canCreate || !onCreateFolder, hint: !canCreate ? '登录后可新建文件夹。' : '暂时无法新建文件夹。', run: () => beginEdit('create-folder', menu) },
     ...(menu.target.kind === 'folder' ? [
       { label: '重命名', Icon: PencilLine, disabled: menuBusy || !canRenameFolder?.(menu.target.path) || !onRenameFolder, hint: '你没有重命名这个文件夹的权限。', run: () => beginEdit('rename-folder', menu) },
+      ...copyPathItems,
       { label: '删除文件夹', Icon: Trash2, disabled: menuBusy || !canDeleteFolder?.(menu.target.path) || !onDeleteFolder, hint: '文件夹内含有无权删除的笔记或文件夹。', run: () => { setMenu(null); if (menu.target.kind === 'folder') onDeleteFolder?.(menu.target.path); } },
     ] : []),
   ] : [];

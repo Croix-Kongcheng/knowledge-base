@@ -7,14 +7,20 @@ const content = `# ${title}\n\n这是一段带有 **加粗文字**、[参考链�
 const reader = (page: Page) => page.getByRole('region', { name: '知识库阅读区', exact: true });
 const settings = (page: Page) => page.getByRole('dialog', { name: '阅读设置', exact: true });
 
-async function seedWorkspace(page: Page, baseURL: string) {
+async function seedWorkspace(page: Page, baseURL: string, includeRelated = false) {
   const account = await page.request.post(`${baseURL}/api/auth/register`, { data: {
     name: '阅读设置验收作者', email: 'reading-settings@isolated-browser.test', password: 'Isolated-reading-settings-password-2026!',
   } });
   expect(account.status()).toBe(201);
-  const imported = await page.request.post(`${baseURL}/api/notes/import`, { data: { notes: [{
-    id: 'reading-settings-note', title, content, path: `阅读体验/${title}.md`, category: '阅读体验', tags: ['界面验收'], color: '#8b7cf8',
-  }] } });
+  const notes = [{
+    id: 'reading-settings-note', title, content: includeRelated ? content.replace('\n\n', '\n\n[[关联阅读设置笔记|打开关联笔记]]\n\n') : content,
+    path: `阅读体验/${title}.md`, category: '阅读体验', tags: ['界面验收'], color: '#8b7cf8',
+  }];
+  if (includeRelated) notes.push({
+    id: 'reading-settings-related', title: '关联阅读设置笔记', content: `# 关联阅读设置笔记\n\n${content}`,
+    path: '阅读体验/关联阅读设置笔记.md', category: '阅读体验', tags: [], color: '#8b7cf8',
+  });
+  const imported = await page.request.post(`${baseURL}/api/notes/import`, { data: { notes } });
   expect(imported.status()).toBe(201);
   await page.goto(`${baseURL}/#note/reading-settings-note`);
   await expect(reader(page).getByRole('heading', { level: 1, name: title, exact: true })).toBeVisible();
@@ -58,6 +64,71 @@ function contrast(foreground: string, background: string) {
   const second = luminance(background);
   return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
 }
+
+test('single and split margins migrate, apply to both columns and persist independently through reset, close and reload', async ({ page, backend }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.addInitScript(() => {
+    const key = 'zhiyu-reading-preferences-v1';
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ fontSize: 16, pageMargin: 180 }));
+  });
+  await seedWorkspace(page, backend.baseURL, true);
+  const related = page.getByRole('region', { name: '关联笔记阅读区', exact: true });
+  const margins = () => Promise.all([reader(page), related].map(region => region.locator('.kr-document').evaluate(element => ({
+    left: Number.parseFloat(getComputedStyle(element).paddingLeft),
+    right: Number.parseFloat(getComputedStyle(element).paddingRight),
+  }))));
+  const expectSplitMargin = async (value: number) => {
+    await expect.poll(margins).toEqual([{ left: value, right: value }, { left: value, right: value }]);
+  };
+  const openRelated = async () => {
+    await reader(page).getByRole('link', { name: '打开关联笔记', exact: true }).click({ button: 'right' });
+    await expect(related.getByRole('heading', { level: 1, name: '关联阅读设置笔记', exact: true })).toBeVisible();
+  };
+  let panel = await openSettings(page);
+  await expect(panel.getByRole('spinbutton', { name: '左右页边距数值', exact: true })).toHaveValue('180');
+  await expect(panel.getByRole('spinbutton', { name: '双栏页边距数值', exact: true })).toHaveCount(0);
+  await expect.poll(() => documentMargin(page)).toBe(180);
+  await page.keyboard.press('Escape');
+
+  await openRelated();
+  await expectSplitMargin(92);
+  await page.screenshot({ path: '/tmp/zhiyu-split-margin-desktop.png', fullPage: true });
+  panel = await openSettings(page);
+  const splitMargin = panel.getByRole('spinbutton', { name: '双栏页边距数值', exact: true });
+  await expect(splitMargin).toHaveValue('92');
+  await expect(panel.getByRole('slider', { name: '双栏页边距', exact: true })).toBeVisible();
+  await expect(panel.getByRole('spinbutton', { name: '左右页边距数值', exact: true })).toHaveCount(0);
+  await splitMargin.fill('100');
+  await expectSplitMargin(100);
+  await panel.getByRole('button', { name: '恢复默认', exact: true }).click();
+  await expect(splitMargin).toHaveValue('92');
+  await expectSplitMargin(92);
+  await splitMargin.fill('100');
+  await page.keyboard.press('Escape');
+  await related.getByRole('button', { name: '关闭右侧阅读', exact: true }).click();
+  await expect(related).toHaveCount(0);
+  await expect.poll(() => documentMargin(page)).toBe(180);
+
+  panel = await openSettings(page);
+  const singleMargin = panel.getByRole('spinbutton', { name: '左右页边距数值', exact: true });
+  await expect(singleMargin).toHaveValue('180');
+  await panel.getByRole('button', { name: '恢复默认', exact: true }).click();
+  await expect(singleMargin).toHaveValue('48');
+  await singleMargin.fill('180');
+  await page.keyboard.press('Escape');
+  await openRelated();
+  await expectSplitMargin(100);
+  await page.reload();
+  await expect(related).toBeVisible();
+  await expectSplitMargin(100);
+  panel = await openSettings(page);
+  await expect(panel.getByRole('spinbutton', { name: '双栏页边距数值', exact: true })).toHaveValue('100');
+  await page.keyboard.press('Escape');
+  await related.getByRole('button', { name: '关闭右侧阅读', exact: true }).click();
+  await expect.poll(() => documentMargin(page)).toBe(180);
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('zhiyu-reading-preferences-v1')!));
+  expect(stored).toMatchObject({ pageMargin: 180, splitPageMargin: 100 });
+});
 
 test('line and paragraph spacing migrate older preferences, apply immediately and persist independently of document content', async ({ page, backend }) => {
   await page.addInitScript(() => {

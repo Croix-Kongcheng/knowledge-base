@@ -1,0 +1,14 @@
+.note-export-toggle:disabled{opacity:.6;cursor:wait}
+.note-export-popover{position:fixed;z-index:190;width:224px;max-width:calc(100vw - 24px);padding:5px;border:1px solid var(--border);border-radius:9px;background:var(--surface);box-shadow:0 8px 30px #0002;color:var(--text-primary)}
+.note-export-popover>button{display:flex;align-items:center;gap:11px;width:100%;padding:11px 12px;border:0;border-radius:6px;background:transparent;color:inherit;text-align:left;cursor:pointer;font:inherit}
+.note-export-popover>button:hover,.note-export-popover>button:focus-visible{background:var(--surface-secondary);outline:none;color:var(--accent)}
+.note-export-popover>button>svg{flex-shrink:0;color:var(--accent)}
+.note-export-popover strong{display:block;font-size:13px;font-weight:550}
+.note-export-popover small{display:block;margin-top:4px;font-size:11px;color:var(--text-muted)}
+.note-export-notice{position:fixed;z-index:200;right:20px;bottom:20px;display:flex;align-items:center;gap:10px;max-width:min(420px,calc(100vw - 40px));padding:13px 16px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text-primary);box-shadow:0 6px 30px #0002;font-size:13px;line-height:1.7}
+.note-export-notice.is-error{color:#d76778}
+.note-export-notice>svg{flex-shrink:0;color:var(--accent)}
+.note-export-notice button{display:grid;place-items:center;flex-shrink:0;border:0;padding:3px;background:transparent;color:inherit;cursor:pointer}
+.note-export-spinner{animation:note-export-spin 1s linear infinite}
+@keyframes note-export-spin{to{transform:rotate(360deg)}}
+@container knowledge-reader (max-width:570px){.kr-reader .note-export-toggle{gap:3px}.kr-reader .note-export-toggle>svg:last-child{display:none}}

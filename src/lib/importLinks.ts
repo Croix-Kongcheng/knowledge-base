@@ -1,4 +1,6 @@
 import { fromMarkdown } from 'mdast-util-from-markdown';
+import { mathFromMarkdown } from 'mdast-util-math';
+import { math } from 'micromark-extension-math';
 
 export interface ImportLink {
   start: number;
@@ -93,13 +95,13 @@ function destination(text: string, start: number, end: number): { start: number;
 
 /** Extract exact source spans, so unrelated Markdown bytes never get serialized. */
 export function collectImportLinks(text: string): ImportLink[] {
-  const root = fromMarkdown(text) as MarkdownNode;
+  const root = fromMarkdown(text, { extensions: [math()], mdastExtensions: [mathFromMarkdown()] }) as MarkdownNode;
   const protectedRanges: { start: number; end: number }[] = [];
   const occupied: { start: number; end: number }[] = [];
   const definitions = new Map<string, MarkdownNode>();
   const nodes: MarkdownNode[] = [];
   const walk = (node: MarkdownNode) => {
-    if (['code', 'inlineCode', 'html'].includes(node.type)) { protectedRanges.push(range(node)); return; }
+    if (['code', 'inlineCode', 'html', 'math', 'inlineMath'].includes(node.type)) { protectedRanges.push(range(node)); return; }
     if (node.type === 'definition') {
       if (node.identifier && !definitions.has(node.identifier)) definitions.set(node.identifier, node);
       protectedRanges.push(range(node));

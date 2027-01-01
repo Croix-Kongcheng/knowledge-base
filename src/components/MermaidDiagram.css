@@ -1,0 +1,13 @@
+.markdown-mermaid{max-width:100%;min-width:0;margin:var(--reading-paragraph-spacing,18px) 0;color:var(--text-primary,#343438);font-size:14px;line-height:1.6}
+.markdown-mermaid-canvas{max-width:100%;overflow:auto;padding:12px 4px;scrollbar-width:thin;scrollbar-color:var(--border,#e5e5e9) transparent;overscroll-behavior-x:contain}
+.markdown-mermaid-canvas>svg{display:block;width:auto;max-width:none!important;height:auto;margin:0 auto;overflow:visible}
+.markdown-mermaid-canvas svg text,.markdown-mermaid-canvas svg tspan{font-family:Inter,"PingFang SC","Microsoft YaHei",sans-serif}
+.markdown-mermaid-loading,.markdown-mermaid-error{padding:18px 20px;border:1px solid var(--border,#e5e5e9);border-radius:10px;background:var(--surface-secondary,#f5f5f7);color:var(--text-secondary,#68686f);font-size:12px}
+.markdown-mermaid-loading{min-height:76px;display:flex;align-items:center;justify-content:center}
+.markdown-mermaid-error strong{display:block;color:var(--text-primary,#343438);font-size:14px;font-weight:600;margin-bottom:5px}
+.markdown-mermaid-error>span,.markdown-mermaid-error>small{display:block;font-size:12px;overflow-wrap:anywhere}
+.markdown-mermaid-error>small{margin-top:6px;color:var(--text-muted,#8a8a93)}
+.markdown-mermaid-error details{margin-top:12px}
+.markdown-mermaid-error summary{cursor:pointer;color:var(--accent,#8064d4);font-size:12px;user-select:none}
+.markdown-mermaid-error details pre{margin:10px 0 0!important;padding:12px!important;max-height:300px;overflow:auto;white-space:pre;font-size:12px;background:var(--reader-bg,#ffffff)!important}
+.markdown-mermaid-error details code{font-size:12px!important;white-space:pre}

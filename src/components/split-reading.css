@@ -1,0 +1,165 @@
+/* A wrapper must not change the original single reader's page scrolling. */
+.reader-columns,
+.reader-pane {
+  min-width: 0;
+}
+
+.reader-columns {
+  width: 100%;
+}
+
+.reader-pane > .kr-reader {
+  border: 0;
+  border-radius: 0;
+  min-height: calc(100dvh - 64px);
+}
+
+.reader-column-divider {
+  display: none;
+}
+
+.workspace-is-split .workspace-main {
+  --workspace-tabs-height: 34px;
+  height: 100dvh;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.workspace-is-split .workspace-main > .topbar {
+  flex-shrink: 0;
+}
+
+.workspace-is-split .workspace-main > .main-content.reading-content {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.workspace-is-split .reader-columns.is-split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.workspace-is-split .reader-pane {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  container: reader-pane / size;
+}
+
+.workspace-is-split .reader-pane-primary {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.workspace-is-split .reader-pane-related {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.workspace-is-split .reader-column-divider {
+  display: block;
+  grid-column: 2;
+  grid-row: 1;
+  background: var(--border, #e9e7ee);
+}
+
+.workspace-is-split .reader-pane > .kr-reader {
+  --reading-page-margin: var(--reading-split-page-margin, 92px);
+  min-height: 100%;
+  border: 0;
+  border-radius: 0;
+}
+
+.workspace-is-split .reader-pane .kr-reader .kr-tabbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  box-sizing: border-box;
+  height: 34px;
+  min-height: 34px;
+  max-height: 34px;
+  flex-shrink: 0;
+}
+
+.workspace-is-split .reader-pane.is-active .kr-tabbar {
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--accent, #9274e8) 60%, transparent);
+}
+
+.related-note-tab {
+  min-width: 0;
+  max-width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  overflow: hidden;
+  color: var(--text-secondary, #77757f);
+  font-size: 14px;
+}
+
+.related-note-tab > svg {
+  flex-shrink: 0;
+  color: var(--text-muted, #96929f);
+}
+
+.related-note-tab > :is(span, strong) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.workspace-is-split .reader-pane .kr-reader .kr-toc {
+  top: 48px;
+  max-height: min(210px, max(60px, calc(100cqh - 64px)));
+}
+
+.workspace-is-split .reader-pane .kr-reader .kr-markdown :is(h1, h2, h3, h4, h5, h6) {
+  scroll-margin-top: 48px;
+}
+
+@container workspace (max-width: 700px) {
+  .workspace-is-split .reader-columns.is-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 1px minmax(0, 1fr);
+  }
+
+  .workspace-is-split .reader-pane-primary {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .workspace-is-split .reader-column-divider {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .workspace-is-split .reader-pane-related {
+    grid-column: 1;
+    grid-row: 3;
+  }
+}
+
+@media (max-width: 570px) {
+  .reader-pane > .kr-reader {
+    min-height: calc(100dvh - 60px);
+  }
+
+  .workspace-is-split .reader-pane > .kr-reader {
+    min-height: 100%;
+  }
+}

@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, Bell, Check, CheckCheck, ChevronDown, ChevronRight, CircleHelp, Clock3, Command, FileText, Folder, FolderOpen, Grid2X2, HardDrive, Hash, Layers, LayoutDashboard, List, LogIn, MoreHorizontal, Network, PanelLeftClose, PanelLeftOpen, Plus, Search, ShieldCheck, Sparkles, Star, Tag, Upload, UserRoundPen, Users, X } from 'lucide-react';
 import type { ImportedNote, ImportReport } from './lib/importer';
 import { categories as categoryPalette } from './data';
@@ -10,6 +10,7 @@ import DeleteNoteDialog from './components/DeleteNoteDialog';
 import DeleteFolderDialog from './components/DeleteFolderDialog';
 import { getCategories, getFolderPaths, getFolderPath, getNotePath } from './lib/library';
 import { useWorkspaceLayout } from './lib/useWorkspaceLayout';
+import { useAssistantLayout } from './lib/useAssistantLayout';
 import { isExcludedPath } from './lib/privacy';
 import FolderTree from './components/FolderTree';
 import ThemePicker, { useTheme } from './components/ThemePicker';
@@ -23,6 +24,9 @@ import { SPACE_NAME, SPACE_AFFILIATION, SPACE_FULL_AFFILIATION } from './lib/spa
 import { cacheDocument, cacheIndex, cacheSessionDisplay, fetchDocument, forgetDocument, indexNote, materializeIndex, peekDocument, readCachedIndex, readSessionDisplay, type LibraryIndex, type LibraryTotals, type WorkspaceFolder } from './lib/libraryCache';
 import { useNoteDocument } from './lib/useNoteDocument';
 import { useReadingTracker } from './lib/useReadingTracker';
+import { noteLocation, readingLocation, parseReadingLocation } from './lib/noteLocation';
+import { copyTextToClipboard } from './lib/clipboard';
+import './components/split-reading.css';
 
 const importReader = () => import('./components/KnowledgeReader');
 let readerModule: ReturnType<typeof importReader> | undefined;
@@ -41,6 +45,7 @@ const NoteEditor = lazy(() => import('./components/NoteEditor'));
 const ProfileSettings = lazy(() => import('./components/ProfileSettings'));
 const AvatarViewer = lazy(() => import('./components/AvatarViewer'));
 const ReadingAnalytics = lazy(() => import('./components/ReadingAnalytics'));
+const AssistantPanel = lazy(() => import('./components/AssistantPanel'));
 
 const NOTE_TABS_KEY = 'zhiyu-note-tabs-v1';
 function restoreNoteTabs(): NoteTabsState {
@@ -80,6 +85,9 @@ export default function App() {
   const [storageReady,setStorageReady]=useState(false);
   const [favorites,setFavorites]=useState<string[]>(initialWorkspace.favorites);
   const [user,setUser]=useState<SessionUser|null>(null);
+  const [assistantOpen,setAssistantOpen]=useState(false);
+  const assistantLayout=useAssistantLayout(assistantOpen,sidebar.collapsed?0:sidebar.width);
+  const [assistantMounted,setAssistantMounted]=useState(false);
   const [sessionReady,setSessionReady]=useState(false);
   const [sessionDisplay,setSessionDisplay]=useState(readSessionDisplay);
   const sessionGeneration=useRef(0);
@@ -103,7 +111,11 @@ export default function App() {
   const [importOpen,setImportOpen]=useState(false);
   const [editorOpen,setEditorOpen]=useState(false);
   const [accountOpen,setAccountOpen]=useState(()=>Boolean(new URLSearchParams(location.search).get('setup')));
-  const [selectedId,setSelectedId]=useState<string|null>(()=>{try{return location.hash.startsWith('#note/')?decodeURIComponent(location.hash.slice(6)):null;}catch{return null;}});
+  const [selectedId,setSelectedId]=useState<string|null>(()=>parseReadingLocation(location.hash).id);
+  const [selectedHeading,setSelectedHeading]=useState(()=>parseReadingLocation(location.hash).heading);
+  const [relatedId,setRelatedId]=useState<string|null>(()=>parseReadingLocation(location.hash).relatedId);
+  const [relatedHeading,setRelatedHeading]=useState(()=>parseReadingLocation(location.hash).relatedHeading);
+  const [activeReaderPane,setActiveReaderPane]=useState<'primary'|'related'>(()=>parseReadingLocation(location.hash).relatedId?'related':'primary');
   useEffect(()=>{if(selectedId)warmReader();},[selectedId]);
   const [noteTabs,setNoteTabs]=useState<NoteTabsState>(restoreNoteTabs);
   const noteTabsRef=useRef(noteTabs);
@@ -117,6 +129,7 @@ export default function App() {
   const [profileSettingsOpen,setProfileSettingsOpen]=useState(false);
   const [avatarMember,setAvatarMember]=useState<WorkspaceMember|null>(null);
   const [renderedReaderId,setRenderedReaderId]=useState<string|null>(null);
+  const [renderedRelatedId,setRenderedRelatedId]=useState<string|null>(null);
   const [notificationsOpen,setNotificationsOpen]=useState(false);
   const [notificationsRead,setNotificationsRead]=useState(false);
   const [profileOpen,setProfileOpen]=useState(false);
@@ -126,6 +139,30 @@ export default function App() {
   const searchRef=useRef<HTMLInputElement>(null);
   const sidebarRef=useRef<HTMLElement>(null);
   const sidebarToggleRef=useRef<HTMLButtonElement>(null);
+  const primaryPaneRef=useRef<HTMLDivElement>(null);
+  const relatedPaneRef=useRef<HTMLDivElement>(null);
+  const relatedIdRef=useRef(relatedId);
+  relatedIdRef.current=relatedId;
+  const primaryScroll=useRef(0);
+  const restorePrimaryScroll=useRef(false);
+  const previousSplit=useRef(false);
+  const previousRelatedId=useRef(relatedId);
+  const previousPrimaryId=useRef(selectedId);
+  const splitOpen=Boolean(selectedId&&relatedId&&!editorOpen);
+  const readingLocationRef=useRef(location.hash);
+  readingLocationRef.current=selectedId?readingLocation(selectedId,selectedHeading,relatedId?{id:relatedId,heading:relatedHeading}:null):'';
+  useLayoutEffect(()=>{
+    if(splitOpen&&!previousSplit.current){
+      window.scrollTo({top:0});
+      if(primaryPaneRef.current)primaryPaneRef.current.scrollTop=primaryScroll.current;
+    }else if(!splitOpen&&previousSplit.current&&restorePrimaryScroll.current){
+      window.scrollTo({top:primaryScroll.current});
+    }
+    if(splitOpen&&previousRelatedId.current!==relatedId&&relatedPaneRef.current)relatedPaneRef.current.scrollTop=0;
+    if(splitOpen&&previousPrimaryId.current!==selectedId&&primaryPaneRef.current)primaryPaneRef.current.scrollTop=0;
+    previousSplit.current=splitOpen;previousRelatedId.current=relatedId;restorePrimaryScroll.current=false;
+    previousPrimaryId.current=selectedId;
+  },[splitOpen,relatedId,selectedId]);
   const editorDirty=useRef(false);
   const editorBusy=useRef(false);
   const selectedIdRef=useRef(selectedId);
@@ -136,24 +173,49 @@ export default function App() {
   const pendingAction=useRef<'import'|'create'|null>(null);
   const refreshGeneration=useRef(0);
   const toastTimer=useRef<ReturnType<typeof setTimeout>>();
-  const notify=(message:string)=>{setToast(message);clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(''),4000);};
+  const notify=useCallback((message:string)=>{setToast(message);clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(''),4000);},[]);
+  const copyLibraryPath=useCallback((path:string)=>{void copyTextToClipboard(path).then(()=>notify('路径已复制')).catch(()=>notify('复制失败，请重试。'));},[notify]);
+  const clearRelated=(restorePosition=false)=>{
+    if(relatedIdRef.current)primaryScroll.current=primaryPaneRef.current?.scrollTop||0;
+    restorePrimaryScroll.current=restorePosition;
+    setRelatedId(null);relatedIdRef.current=null;setRelatedHeading('');setActiveReaderPane('primary');
+  };
   const leaveEditor=()=>{
     if(editorBusy.current){notify('正在保存，请稍候。');return false;}
     if(editorDirty.current&&!window.confirm('有尚未保存的修改，确定放弃并离开吗？'))return false;
     editorDirty.current=false;setEditorOpen(false);setEditingNote(null);return true;
   };
   navigationGuard.current=leaveEditor;
-  const navigate=(next:Page)=>{if(!leaveEditor())return false;setPage(next);setSelectedId(null);selectedIdRef.current=null;setQuery('');setCategory('全部分类');sidebar.closeDrawer();history.replaceState(null,'',location.pathname+location.search);return true;};
-  const activateNote=(id:string,replace=false)=>{
-    setSelectedId(id);selectedIdRef.current=id;setPage('notes');sidebar.closeDrawer();
-    const hash=`#note/${encodeURIComponent(id)}`;
+  const navigate=(next:Page)=>{if(!leaveEditor())return false;clearRelated();setPage(next);setSelectedId(null);selectedIdRef.current=null;setQuery('');setCategory('全部分类');sidebar.closeDrawer();history.replaceState(null,'',location.pathname+location.search);return true;};
+  const activateNote=(id:string,replace=false,heading='')=>{
+    clearRelated();
+    setSelectedId(id);selectedIdRef.current=id;setSelectedHeading(heading);setPage('notes');sidebar.closeDrawer();
+    const hash=noteLocation(id,heading);
     if(location.hash!==hash)history[replace?'replaceState':'pushState'](null,'',location.pathname+location.search+hash);
     window.scrollTo({top:0});
   };
-  const showNote=(id:string,pinned=false)=>{updateNoteTabs(previous=>openTab(previous,id,pinned));activateNote(id);};
-  const openNote=(id:string)=>{if(leaveEditor())showNote(id);};
+  const showNote=(id:string,pinned=false,heading='')=>{updateNoteTabs(previous=>openTab(previous,id,pinned));activateNote(id,false,heading);};
+  const openNote=(id:string,heading?:string)=>{if(leaveEditor())showNote(id,false,heading);};
+  const openRelatedNote=(id:string,heading='')=>{
+    if(!selectedId)return;
+    if(!relatedIdRef.current)primaryScroll.current=window.scrollY;
+    setRelatedId(id);relatedIdRef.current=id;setRelatedHeading(heading);setActiveReaderPane('related');
+    const hash=readingLocation(selectedId,selectedHeading,{id,heading});
+    if(location.hash!==hash)history.pushState(null,'',location.pathname+location.search+hash);
+  };
+  const openPrimaryLink=(id:string,heading='')=>{
+    if(!relatedIdRef.current){openNote(id,heading);return;}
+    setSelectedId(id);selectedIdRef.current=id;setSelectedHeading(heading);setActiveReaderPane('primary');
+    updateNoteTabs(previous=>openTab(previous,id));
+    const hash=readingLocation(id,heading,{id:relatedIdRef.current,heading:relatedHeading});
+    if(location.hash!==hash)history.pushState(null,'',location.pathname+location.search+hash);
+  };
+  const closeRelated=()=>{
+    clearRelated(true);
+    if(selectedId)history.pushState(null,'',location.pathname+location.search+noteLocation(selectedId,selectedHeading));
+  };
   const openPinnedNote=(id:string)=>{if(leaveEditor())showNote(id,true);};
-  const selectNoteTab=(id:string)=>{if(selectedId===id&&(!editorOpen||editingNote))return;if(leaveEditor())activateNote(id);};
+  const selectNoteTab=(id:string)=>{if(selectedId===id&&(!editorOpen||editingNote)){setActiveReaderPane('primary');return;}if(leaveEditor())activateNote(id);};
   const pinNoteTab=(id:string)=>updateNoteTabs(previous=>pinTab(previous,id));
   const closeNoteTab=(id:string)=>{
     if(id===selectedId&&!leaveEditor())return;
@@ -231,12 +293,17 @@ export default function App() {
   },[page,notes]);
   useEffect(()=>{try{localStorage.setItem('zhiyu-stars-v1',JSON.stringify(favorites));}catch{/* Keep the current session usable. */}},[favorites]);
   useEffect(()=>{
-    const keyboard=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key==='k'){e.preventDefault();if(!document.querySelector('[aria-modal="true"]'))searchRef.current?.focus();}if(e.key==='Escape'){setNotificationsOpen(false);setProfileOpen(false);sidebar.closeDrawer();}};
+    const keyboard=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key==='k'){e.preventDefault();if(!document.querySelector('[aria-modal="true"]'))searchRef.current?.focus();}if(e.key==='Escape'){setNotificationsOpen(false);setProfileOpen(false);setAssistantOpen(false);sidebar.closeDrawer();}};
     const onHash=()=>{
-      let next:string|null=null;
-      try{next=window.location.hash.startsWith('#note/')?decodeURIComponent(window.location.hash.slice(6)):null;}catch{/* Treat an invalid link as the overview. */}
-      if(next!==selectedIdRef.current&&!navigationGuard.current()){history.pushState(null,'',location.pathname+location.search+(selectedIdRef.current?`#note/${encodeURIComponent(selectedIdRef.current)}`:''));return;}
-      setSelectedId(next);selectedIdRef.current=next;if(next){updateNoteTabs(previous=>openTab(previous,next));setPage('notes');}
+      const target=parseReadingLocation(window.location.hash);
+      const next=target.id;
+      const nextLocation=next?readingLocation(next,target.heading,target.relatedId?{id:target.relatedId,heading:target.relatedHeading}:null):'';
+      const changed=nextLocation!==readingLocationRef.current;
+      if(changed&&!navigationGuard.current()){history.pushState(null,'',location.pathname+location.search+readingLocationRef.current);return;}
+      if(target.relatedId&&!relatedIdRef.current)primaryScroll.current=window.scrollY;
+      if(!target.relatedId&&relatedIdRef.current)clearRelated(next===selectedIdRef.current);
+      setRelatedId(target.relatedId);relatedIdRef.current=target.relatedId;setRelatedHeading(target.relatedHeading);if(changed)setActiveReaderPane(target.relatedId?'related':'primary');
+      setSelectedId(next);selectedIdRef.current=next;setSelectedHeading(target.heading);if(next){updateNoteTabs(previous=>openTab(previous,next));setPage('notes');}
     };
     const beforeUnload=(event:BeforeUnloadEvent)=>{if(editorDirty.current||editorBusy.current){event.preventDefault();event.returnValue='';}};
     document.addEventListener('keydown',keyboard);window.addEventListener('hashchange',onHash);window.addEventListener('popstate',onHash);onHash();
@@ -250,10 +317,14 @@ export default function App() {
     if(editorOpen&&editingNote)valid.push(editingNote.id);
     updateNoteTabs(previous=>reconcileTabs(previous,valid));
     if(selectedId&&!editorOpen&&!valid.includes(selectedId)){
+      clearRelated();
       setSelectedId(null);selectedIdRef.current=null;setPage('notes');setQuery('');setCategory('全部分类');
       history.replaceState(null,'',location.pathname+location.search);
+    }else if(relatedId&&!valid.includes(relatedId)){
+      clearRelated(true);
+      if(selectedId)history.replaceState(null,'',location.pathname+location.search+noteLocation(selectedId,selectedHeading));
     }
-  },[notes,indexVerified,editorOpen,editingNote,selectedId,updateNoteTabs]);
+  },[notes,indexVerified,editorOpen,editingNote,selectedId,selectedHeading,relatedId,updateNoteTabs]);
   useEffect(()=>{if(!user)setProfileSettingsOpen(false);},[user]);
   useEffect(()=>{
     // Wait for verified identity; guest rechecks must respect a dismissed prompt.
@@ -266,10 +337,15 @@ export default function App() {
   const currentSummary=useMemo(()=>notes.find(n=>n.id===selectedId),[notes,selectedId]);
   const noteDocument=useNoteDocument(selectedId,currentSummary?.revision);
   const currentNote=useMemo(()=>noteDocument.note&&(!indexVerified||currentSummary)?{...noteDocument.note,...currentSummary,content:noteDocument.note.content,attachments:noteDocument.note.attachments,attachmentSizes:noteDocument.note.attachmentSizes,revision:noteDocument.note.revision}:undefined,[noteDocument.note,currentSummary,indexVerified]);
+  const relatedSummary=useMemo(()=>notes.find(note=>note.id===relatedId),[notes,relatedId]);
+  const relatedDocument=useNoteDocument(relatedId,relatedSummary?.revision);
+  const relatedNote=useMemo(()=>relatedDocument.note&&(!indexVerified||relatedSummary)?{...relatedDocument.note,...relatedSummary,content:relatedDocument.note.content,attachments:relatedDocument.note.attachments,attachmentSizes:relatedDocument.note.attachmentSizes,revision:relatedDocument.note.revision}:undefined,[relatedDocument.note,relatedSummary,indexVerified]);
+  const trackingRelated=splitOpen&&activeReaderPane==='related';
+  const trackedNoteId=trackingRelated?(relatedNote?.id===renderedRelatedId?renderedRelatedId:null):(currentNote?.id===renderedReaderId?renderedReaderId:null);
   const readingTracker=useReadingTracker({
     userId:sessionReady?user?.id||null:null,
-    noteId:currentNote?.id===renderedReaderId?renderedReaderId:null,
-    enabled:Boolean(selectedId&&selectedId===renderedReaderId&&!editorOpen&&!importOpen&&!accountOpen&&!profileSettingsOpen&&!deleteTarget&&!deleteFolderTarget&&!avatarMember&&!sidebar.drawerOpen),
+    noteId:trackedNoteId,
+    enabled:Boolean(selectedId&&trackedNoteId&&!editorOpen&&!importOpen&&!accountOpen&&!profileSettingsOpen&&!deleteTarget&&!deleteFolderTarget&&!avatarMember&&!sidebar.drawerOpen),
   });
   const allCategories=useMemo(()=>getCategories(notes),[notes]);
   const allFolderPaths=useMemo(()=>getFolderPaths(notes,workspaceFolders.map(folder=>folder.path)),[notes,workspaceFolders]);
@@ -289,8 +365,8 @@ export default function App() {
     void refreshLibrary();
   };
   const openImport=()=>{if(!leaveEditor())return;if(!sessionReady){notify('正在确认登录状态，请稍候。');return;}if(!user){pendingAction.current='import';setAccountOpen(true);return;}setImportOpen(true);};
-  const openCreate=()=>{if(!leaveEditor())return;if(!sessionReady){notify('正在确认登录状态，请稍候。');return;}if(!user){pendingAction.current='create';setAccountOpen(true);return;}setEditingNote(null);setEditorOpen(true);sidebar.closeDrawer();window.scrollTo({top:0});};
-  const openEdit=(note:ImportedNote)=>{if(!canEditNote(note,user)){notify('此笔记仅作者可修改。');return;}if(!leaveEditor())return;updateNoteTabs(previous=>openTab(previous,note.id,true));setEditingNote(note);setEditorOpen(true);window.scrollTo({top:0});};
+  const openCreate=()=>{if(!leaveEditor())return;if(!sessionReady){notify('正在确认登录状态，请稍候。');return;}if(!user){pendingAction.current='create';setAccountOpen(true);return;}clearRelated();if(selectedId)history.replaceState(null,'',location.pathname+location.search+noteLocation(selectedId,selectedHeading));setEditingNote(null);setEditorOpen(true);sidebar.closeDrawer();window.scrollTo({top:0});};
+  const openEdit=(note:ImportedNote)=>{if(!canEditNote(note,user)){notify('此笔记仅作者可修改。');return;}if(!leaveEditor())return;activateNote(note.id);updateNoteTabs(previous=>openTab(previous,note.id,true));setEditingNote(note);setEditorOpen(true);window.scrollTo({top:0});};
   const handleImport=async(imported:ImportedNote[],report:ImportReport)=>{
     if(!user)throw new Error('请先登录，再导入笔记。');
     const result=await notesApi.importBatch(sanitizeWorkspaceNotes(imported));
@@ -298,6 +374,7 @@ export default function App() {
     // so favorites and open tabs keep pointing at the same durable identity.
     const saved=new Map(result.notes.map(note=>[note.id,note]));
     const openIds=new Set(noteTabsRef.current.ids);
+    if(relatedIdRef.current)openIds.add(relatedIdRef.current);
     for(const note of saved.values())if(openIds.has(note.id)||peekDocument(note.id))cacheDocument(note);
     const active=selectedIdRef.current?saved.get(selectedIdRef.current):undefined;
     if(active)cacheDocument(active);
@@ -415,7 +492,7 @@ export default function App() {
     if(selectedIdRef.current&&!validIds.has(selectedIdRef.current)){
       const adjacent=remainingTabs.ids[remainingTabs.ids.length-1];
       if(adjacent)activateNote(adjacent,true);
-      else{setSelectedId(null);selectedIdRef.current=null;setPage('notes');history.replaceState(null,'',location.pathname+location.search);}
+      else{clearRelated();setSelectedId(null);selectedIdRef.current=null;setPage('notes');history.replaceState(null,'',location.pathname+location.search);}
     }
     if(category!=='全部分类'&&folderContains(path,category))setCategory('全部分类');
     setDeleteFolderTarget(null);notify('文件夹及其全部子目录和笔记已删除');
@@ -438,7 +515,7 @@ export default function App() {
     try{localStorage.removeItem('zhiyu-user-v1');}catch{/* The server session is the source of identity. */}
     void refreshLibrary();notify(`欢迎，${account.name}`);
     if(pendingAction.current==='import')setImportOpen(true);
-    if(pendingAction.current==='create'){setEditingNote(null);setEditorOpen(true);sidebar.closeDrawer();window.scrollTo({top:0});}
+    if(pendingAction.current==='create'){clearRelated();if(selectedId)history.replaceState(null,'',location.pathname+location.search+noteLocation(selectedId,selectedHeading));setEditingNote(null);setEditorOpen(true);sidebar.closeDrawer();window.scrollTo({top:0});}
     pendingAction.current=null;
   };
   const logout=async()=>{if(!leaveEditor())return;try{await readingTracker.stop();await authApi.logout();refreshGeneration.current+=1;sessionGeneration.current+=1;setUser(null);setSessionDisplay(null);setSessionReady(true);cacheSessionDisplay(null);setProfileOpen(false);pendingAction.current=null;notify('已退出登录');}catch(cause){notify(cause instanceof Error?cause.message:'退出失败，请重试。');}};
@@ -479,31 +556,46 @@ export default function App() {
 
   const tabNotes=noteTabs.ids.map(id=>notes.find(note=>note.id===id)).filter((note):note is ImportedNote=>Boolean(note));
   const documentTabs=<NoteTabs tabs={tabNotes.map(note=>({id:note.id,title:note.title,path:getNotePath(note),preview:noteTabs.previewId===note.id}))} activeId={editorOpen&&!editingNote?null:selectedId} onSelect={selectNoteTab} onPin={pinNoteTab} onClose={closeNoteTab}/>;
+  const renderReader=(note:ImportedNote,related=false)=><Suspense fallback={<section className="kr-reader reader-loading"><div className="kr-tabbar">{related?note.title:documentTabs}</div><ReadingPlaceholder/></section>}>
+    <ReaderPresence noteId={note.id} onChange={related?setRenderedRelatedId:setRenderedReaderId}/>
+    <KnowledgeReader userId={user?.id} tabs={related?<span className="related-note-tab" title={getNotePath(note)}><FileText size={14}/><span>{note.title}</span></span>:documentTabs} note={note} notes={notes}
+      ariaLabel={related?'关联笔记阅读区':'知识库阅读区'} headingPrefix={related?'related-':''} compact={splitOpen} closeLabel={related?'关闭右侧阅读':undefined} closeIcon={related?'close':'back'}
+      anchor={related?relatedHeading:selectedHeading} onOpenNote={related?openRelatedNote:openPrimaryLink} onOpenRelatedNote={openRelatedNote} onClose={related?closeRelated:()=>navigate('notes')}
+      favorite={favorites.includes(note.id)} onToggleFavorite={()=>toggleFavorite(note.id)} canEdit={canEditNote(note,user)} canDelete={canDeleteNote(note,user)} canManageSharing={canManageSharing(user)} collaborative={note.collaborative===true}
+      onEdit={()=>openEdit(note)} onDelete={()=>setDeleteTarget(note)} onToggleSharing={enabled=>toggleSharing(note,enabled)}/>
+  </Suspense>;
 
   const navItem=(id:Page,Icon:typeof FileText,label:string,extra?:ReactNode)=><button className={`nav-item ${page===id?'active':''}`} onClick={()=>navigate(id)}><Icon size={18}/><span>{label}</span>{extra}</button>;
   const noteTable=(limit?:number)=><div className="table-scroll" onPointerEnter={warmReader} onFocusCapture={warmReader}><table className="notes-table"><thead><tr><th>笔记名称</th><th>所属分类</th><th>创建者</th><th>更新时间 <ChevronDown size={11}/></th><th aria-label="收藏"/></tr></thead><tbody>{filteredNotes.slice(0,limit).map((note,i)=><tr key={note.id} onClick={()=>openNote(note.id)} tabIndex={0} onKeyDown={e=>{if(e.key==='Enter')openNote(note.id);}}><td><span className={`file-icon file-${i%4}`}><FileText size={18}/></span><span className="note-name"><strong>{note.title}</strong><span>{note.tags.slice(0,2).map(tag=><span key={tag}># {tag}</span>)}</span></span></td><td><span className="category-pill" style={{background:categories.find(c=>c.name===note.category)?.bg||'#f1ecfb',color:categories.find(c=>c.name===note.category)?.color||'#8670e5'}}>{note.category}</span></td><td><span className="author-cell"><UserAvatar className="avatar-xs" src={note.ownerAvatarUrl} name={note.author} fallback={note.avatar} style={{background:note.color}}/>{note.author}</span></td><td className="date-cell">{dateLabel(note.updatedAt)}</td><td><button className={`star-button ${favorites.includes(note.id)?'starred':''}`} title={favorites.includes(note.id)?'取消收藏':'收藏笔记'} aria-label={favorites.includes(note.id)?`取消收藏 ${note.title}`:`收藏 ${note.title}`} onClick={e=>{e.stopPropagation();toggleFavorite(note.id);}}><Star size={16} fill={favorites.includes(note.id)?'currentColor':'none'}/></button></td></tr>)}</tbody></table>{!filteredNotes.length&&<div className="empty-state"><Search size={30}/><strong>{query?(searchBusy?'正在搜索全文…':'没有找到相关笔记'):'这里还没有笔记'}</strong><p>{query?(searchBusy?'目录和正文同时检索，请稍候。':'换一个关键词，或试试按分类查找。'):'导入已有笔记，或写下第一个想法。'}</p><button className="button secondary" onClick={()=>query?setQuery(''):openImport()}>{query?'清除搜索':'导入笔记'}</button></div>}</div>;
 
-  return <div className={`app-shell ${selectedId||editorOpen?'workspace-is-reading':''} ${sidebar.collapsed?'sidebar-collapsed':''} ${sidebar.resizing?'sidebar-is-resizing':''}`} style={sidebar.style}>
+  return <div className={`app-shell ${assistantOpen?'workspace-with-assistant':''} ${selectedId||editorOpen?'workspace-is-reading':''} ${splitOpen?'workspace-is-split':''} ${sidebar.collapsed?'sidebar-collapsed':''} ${sidebar.resizing?'sidebar-is-resizing':''}`} style={{...sidebar.style,...assistantLayout.style}}>
     {sidebar.isMobile&&sidebar.drawerOpen&&<div className="sidebar-scrim" onClick={closeSidebarDrawer} aria-hidden="true"/>}
     <aside ref={sidebarRef} id="workspace-sidebar" className={`sidebar ${sidebar.drawerOpen?'is-open':''}`} hidden={!sidebar.isMobile&&sidebar.collapsed} aria-label="文档导航" aria-hidden={!sidebar.visible} tabIndex={-1}>
       <div className="sidebar-head"><a className="brand" href="#" onClick={e=>{e.preventDefault();navigate('overview');}} title={SPACE_FULL_AFFILIATION}><span className="brand-mark"><Layers size={24} strokeWidth={1.8}/></span><span className="brand-name">知屿<span>{SPACE_AFFILIATION}</span></span></a><button className="icon-button sidebar-drawer-close" aria-label="关闭文档导航" onClick={closeSidebarDrawer}><X size={19}/></button></div>
       <div className="sidebar-workspace" title={SPACE_FULL_AFFILIATION}><FolderOpen size={16}/><strong>{SPACE_NAME}</strong><span>{storageReady?`${number(notes.length)} 篇文档`:'正在连接…'}</span></div>
       <nav className="sidebar-main-nav" aria-label="主导航">{navItem('overview',LayoutDashboard,'知识概览')}</nav>
       <div className="sidebar-directory-heading"><strong>文档目录</strong><div className="directory-actions"><button className="icon-button" aria-label="查看全部文档" title="查看全部文档" onClick={()=>navigate('notes')}><List size={17}/></button><button className="icon-button" aria-label="新建笔记" title="新建笔记" onClick={openCreate}><Plus size={18}/></button><button className="icon-button" aria-label="导入笔记" title="导入笔记" onClick={openImport}><Upload size={16}/></button></div></div>
-      <div className="sidebar-directory" onPointerEnter={warmReader} onFocusCapture={warmReader}>{!storageReady&&<div className="directory-loading" role="status" aria-label="正在加载文档目录"><i/><i/><i/><i/><i/></div>}<MemoFolderTree notes={notes} selectedPath="" onSelect={ignoreFolderSelection} onOpenNote={openDirectoryNote} onPinNote={pinDirectoryNote} activeNoteId={selectedId||undefined} browseOnly showToolbar extraFolders={workspaceFolders} canCreate={sessionReady&&Boolean(user)} canMoveNote={canMoveDirectoryNote} onMoveNote={moveDirectoryNote} canRenameFolder={canRenameDirectoryFolder} canDeleteFolder={canDeleteDirectoryFolder} canRenameNote={canMoveDirectoryNote} canDeleteNote={canDeleteDirectoryNote} onCreateNote={createNoteInDirectory} onCreateFolder={createFolderInDirectory} onRenameFolder={renameFolderInDirectory} onDeleteFolder={deleteFolderInDirectory} onRenameNote={renameNoteInDirectory} onDeleteNote={deleteNoteInDirectory}/></div>
+      <div className="sidebar-directory" onPointerEnter={warmReader} onFocusCapture={warmReader}>{!storageReady&&<div className="directory-loading" role="status" aria-label="正在加载文档目录"><i/><i/><i/><i/><i/></div>}<MemoFolderTree notes={notes} selectedPath="" onSelect={ignoreFolderSelection} onCopyPath={copyLibraryPath} onOpenNote={openDirectoryNote} onPinNote={pinDirectoryNote} activeNoteId={selectedId||undefined} browseOnly showToolbar extraFolders={workspaceFolders} canCreate={sessionReady&&Boolean(user)} canMoveNote={canMoveDirectoryNote} onMoveNote={moveDirectoryNote} canRenameFolder={canRenameDirectoryFolder} canDeleteFolder={canDeleteDirectoryFolder} canRenameNote={canMoveDirectoryNote} canDeleteNote={canDeleteDirectoryNote} onCreateNote={createNoteInDirectory} onCreateFolder={createFolderInDirectory} onRenameFolder={renameFolderInDirectory} onDeleteFolder={deleteFolderInDirectory} onRenameNote={renameNoteInDirectory} onDeleteNote={deleteNoteInDirectory}/></div>
       <>{user?.role==='admin'&&<nav className="sidebar-admin-nav" aria-label="管理员功能">{navItem('reading-stats',Clock3,'阅读统计')}</nav>}</><nav className="sidebar-utilities" aria-label="工作空间功能">{navItem('graph',Network,'知识图谱')}{navItem('tags',Tag,'标签管理')}{navItem('members',Users,'空间成员')}</nav>
       <div className="sidebar-bottom"><div className="sidebar-storage"><HardDrive size={14}/><span title={`${number(notes.length)} 篇文档 · ${number(totalAttachments)} 个附件`}>{storedSize} · {number(totalAttachments)} 个附件</span><button className="icon-button" aria-label="使用帮助" title="使用帮助" onClick={()=>notify('拖动文档到文件夹可移动位置，拖动侧栏边缘可调宽；目录支持搜索和定位当前文档。')}><CircleHelp size={16}/></button></div></div>
     </aside>
     <div className="sidebar-resizer" role="separator" aria-label="调整侧栏宽度" aria-orientation="vertical" aria-valuemin={240} aria-valuemax={sidebar.maximumWidth} aria-valuenow={sidebar.width} tabIndex={0} hidden={sidebar.isMobile||sidebar.collapsed} title="拖动调整侧栏宽度，双击恢复默认" {...sidebar.resizeProps}/>
 
     <div className={`workspace-main ${tabNotes.length?'workspace-has-tabs':''}`}>
-      <header className="topbar"><div className="breadcrumbs"><button ref={sidebarToggleRef} className="icon-button sidebar-toggle" aria-label={sidebar.visible?"收起侧栏":"展开侧栏"} title={sidebar.visible?"收起侧栏":"展开侧栏"} aria-controls="workspace-sidebar" aria-expanded={sidebar.visible} onClick={sidebar.toggle}>{sidebar.visible?<PanelLeftClose size={19}/>:<PanelLeftOpen size={19}/>}</button><span className="breadcrumb-parent">工作空间</span><ChevronRight size={13}/><span>{editorOpen?(editingNote?.title||'新建笔记'):currentNote?currentNote.title:titles[page]}</span></div><div className="topbar-right"><div className="global-search"><Search size={16}/><input ref={searchRef} aria-label="搜索笔记" placeholder="搜索笔记、标签或内容…" value={query} onChange={e=>{if(!leaveEditor())return;if(selectedId)history.replaceState(null,'',location.pathname+location.search);setSelectedId(null);setQuery(e.target.value);if(!['overview','notes','recent','favorites'].includes(page))setPage('notes');}}/><kbd><Command size={11}/> K</kbd></div><ReadingSettingsButton/><ThemePicker value={themePreference} onChange={setThemePreference}/><div className="topbar-divider"/><div className="popover-anchor"><button className="icon-button notification-button" aria-label="通知" aria-expanded={notificationsOpen} onClick={()=>{setNotificationsOpen(!notificationsOpen);setProfileOpen(false);}}><Bell size={19}/>{!notificationsRead&&<span className="notification-dot"/>}</button>{notificationsOpen&&<div className="top-popover notification-popover"><div className="popover-heading"><strong>空间动态</strong><button className="icon-button" aria-label="全部标为已读" onClick={()=>setNotificationsRead(true)}><CheckCheck size={17}/></button></div><div className="notification-entry"><span className="event-icon"><Sparkles size={16}/></span><div><strong>欢迎来到你的知识空间</strong><p>从导入你的第一份笔记开始，让知识连接起来。</p><small>知识库使用指引</small></div></div><button className="popover-action" onClick={()=>{setNotificationsOpen(false);openImport();}}>导入笔记 <ArrowRight size={14}/></button></div>}</div><div className="popover-anchor"><button className="profile-button" onClick={()=>{setProfileOpen(!profileOpen);setNotificationsOpen(false);}} aria-label="账号菜单" aria-expanded={profileOpen} aria-busy={!sessionReady} disabled={!sessionReady}><UserAvatar className="avatar-profile" src={visibleUser?.avatarUrl} name={visibleUser?.name||'访客'} fallback={initials}/><span>{visibleUser?.name||(sessionReady?'访客':'正在连接…')}<small>{currentRole}</small></span><ChevronDown size={12}/></button>{profileOpen&&<div className="top-popover profile-popover"><div className="profile-popover-info"><strong>{user?.name||'访客'}</strong><small>{user?.email||'欢迎体验知屿知识库'}</small></div>{user&&<button onClick={openProfileSettings}><UserRoundPen size={16}/>个人资料</button>}<button onClick={openAccount}><LogIn size={16}/>{user?'切换账号':'注册 / 登录'}</button><button onClick={()=>{navigate('members');setProfileOpen(false);}}><Users size={16}/>空间成员</button>{user&&<button onClick={()=>void logout()}><ArrowDownLeft size={16}/>退出登录</button>}<p>登录后可创建笔记，其他成员默认只读</p></div>}</div></div></header>
+      <header className="topbar"><div className="breadcrumbs"><button ref={sidebarToggleRef} className="icon-button sidebar-toggle" aria-label={sidebar.visible?"收起侧栏":"展开侧栏"} title={sidebar.visible?"收起侧栏":"展开侧栏"} aria-controls="workspace-sidebar" aria-expanded={sidebar.visible} onClick={sidebar.toggle}>{sidebar.visible?<PanelLeftClose size={19}/>:<PanelLeftOpen size={19}/>}</button><span className="breadcrumb-parent">工作空间</span><ChevronRight size={13}/><span>{editorOpen?(editingNote?.title||'新建笔记'):currentNote?currentNote.title:titles[page]}</span></div><div className="topbar-right"><button className="icon-button assistant-toggle" aria-label="AI 知识库管理员" title="知知 · AI 管理员" aria-expanded={assistantOpen} onClick={()=>{setAssistantMounted(true);setAssistantOpen(previous=>!previous);}}><Sparkles size={18}/></button><div className="global-search"><Search size={16}/><input ref={searchRef} aria-label="搜索笔记" placeholder="搜索笔记、标签或内容…" value={query} onChange={e=>{if(!leaveEditor())return;clearRelated();if(selectedId)history.replaceState(null,'',location.pathname+location.search);setSelectedId(null);selectedIdRef.current=null;setQuery(e.target.value);if(!['overview','notes','recent','favorites'].includes(page))setPage('notes');}}/><kbd><Command size={11}/> K</kbd></div><ReadingSettingsButton split={splitOpen}/><ThemePicker value={themePreference} onChange={setThemePreference}/><div className="topbar-divider"/><div className="popover-anchor"><button className="icon-button notification-button" aria-label="通知" aria-expanded={notificationsOpen} onClick={()=>{setNotificationsOpen(!notificationsOpen);setProfileOpen(false);}}><Bell size={19}/>{!notificationsRead&&<span className="notification-dot"/>}</button>{notificationsOpen&&<div className="top-popover notification-popover"><div className="popover-heading"><strong>空间动态</strong><button className="icon-button" aria-label="全部标为已读" onClick={()=>setNotificationsRead(true)}><CheckCheck size={17}/></button></div><div className="notification-entry"><span className="event-icon"><Sparkles size={16}/></span><div><strong>欢迎来到你的知识空间</strong><p>从导入你的第一份笔记开始，让知识连接起来。</p><small>知识库使用指引</small></div></div><button className="popover-action" onClick={()=>{setNotificationsOpen(false);openImport();}}>导入笔记 <ArrowRight size={14}/></button></div>}</div><div className="popover-anchor"><button className="profile-button" onClick={()=>{setProfileOpen(!profileOpen);setNotificationsOpen(false);}} aria-label="账号菜单" aria-expanded={profileOpen} aria-busy={!sessionReady} disabled={!sessionReady}><UserAvatar className="avatar-profile" src={visibleUser?.avatarUrl} name={visibleUser?.name||'访客'} fallback={initials}/><span>{visibleUser?.name||(sessionReady?'访客':'正在连接…')}<small>{currentRole}</small></span><ChevronDown size={12}/></button>{profileOpen&&<div className="top-popover profile-popover"><div className="profile-popover-info"><strong>{user?.name||'访客'}</strong><small>{user?.email||'欢迎体验知屿知识库'}</small></div>{user&&<button onClick={openProfileSettings}><UserRoundPen size={16}/>个人资料</button>}<button onClick={openAccount}><LogIn size={16}/>{user?'切换账号':'注册 / 登录'}</button><button onClick={()=>{navigate('members');setProfileOpen(false);}}><Users size={16}/>空间成员</button>{user&&<button onClick={()=>void logout()}><ArrowDownLeft size={16}/>退出登录</button>}<p>登录后可创建笔记，其他成员默认只读</p></div>}</div></div></header>
 
       {(!selectedId||!currentNote||editorOpen)&&documentTabs}
       <main className={`main-content ${selectedId||editorOpen?'reading-content':page==='graph'?'graph-content':''}`}>
         {loadError&&<div className="workspace-banner" role="alert"><span>{loadError}</span><button className="text-button" onClick={()=>void refreshLibrary()}>重新连接</button></div>}
         {user?.role==='admin'&&pendingLegacy.length>0&&<div className="workspace-banner migration-banner"><div><strong>此浏览器有 {number(pendingLegacy.length)} 篇旧版笔记</strong><p>{migrationStatus||'迁移到共享知识库后，所有设备均可查看。原浏览器数据会保留。'}</p></div><button className="button secondary" disabled={migrationBusy} onClick={()=>void migrate()}>{migrationBusy?'正在迁移…':'迁移本机已有笔记'}</button></div>}
-        {editorOpen ? <Suspense fallback={<div className="inline-editor-loading" role="status">正在打开编辑器…</div>}><NoteEditor inline key={editingNote?.id||'new-note'} categories={allFolderPaths} initialCategory={currentNote?getFolderPath(currentNote):category==='全部分类'||category==='未分类'?'':category} existingNote={editingNote||undefined} open onClose={leaveEditor} onSave={handleSave} onDirtyChange={setEditorDirty} onBusyChange={setEditorBusy}/></Suspense> : selectedId ? currentNote ? <Suspense fallback={<section className="kr-reader reader-loading"><div className="kr-tabbar">{documentTabs}</div><ReadingPlaceholder/></section>}><ReaderPresence noteId={currentNote.id} onChange={setRenderedReaderId}/><KnowledgeReader tabs={documentTabs} note={currentNote} notes={notes} onOpenNote={openNote} onClose={()=>navigate('notes')} favorite={favorites.includes(currentNote.id)} onToggleFavorite={()=>toggleFavorite(currentNote.id)} canEdit={canEditNote(currentNote,user)} canDelete={canDeleteNote(currentNote,user)} canManageSharing={canManageSharing(user)} collaborative={currentNote.collaborative===true} onEdit={()=>openEdit(currentNote)} onDelete={()=>setDeleteTarget(currentNote)} onToggleSharing={enabled=>toggleSharing(currentNote,enabled)} /></Suspense> : <div className="reader-pending">{noteDocument.error?<div className="empty-state reader-missing" role="alert"><FileText size={32}/><strong>{noteDocument.error}</strong><button className="button secondary" onClick={noteDocument.retry}>重新读取</button><button className="button secondary" onClick={()=>navigate('notes')}>返回知识库</button></div>:<ReadingPlaceholder/>}</div> : !storageReady ? <ReadingPlaceholder label="正在连接知识空间"/> : <>
+        {editorOpen ? <Suspense fallback={<div className="inline-editor-loading" role="status">正在打开编辑器…</div>}><NoteEditor inline key={editingNote?.id||'new-note'} categories={allFolderPaths} initialCategory={currentNote?getFolderPath(currentNote):category==='全部分类'||category==='未分类'?'':category} existingNote={editingNote||undefined} notes={notes} open onClose={leaveEditor} onSave={handleSave} onDirtyChange={setEditorDirty} onBusyChange={setEditorBusy}/></Suspense> : selectedId ? <div className={`reader-columns ${splitOpen?'is-split':''}`}>
+          <div ref={primaryPaneRef} className={`reader-pane reader-pane-primary ${!trackingRelated?'is-active':''}`} onPointerDownCapture={()=>setActiveReaderPane('primary')} onFocusCapture={()=>setActiveReaderPane('primary')} onKeyDownCapture={()=>setActiveReaderPane('primary')} onWheelCapture={()=>setActiveReaderPane('primary')}>
+            {currentNote?renderReader(currentNote):<div className="reader-pending">{noteDocument.error?<div className="empty-state reader-missing" role="alert"><FileText size={32}/><strong>{noteDocument.error}</strong><button className="button secondary" onClick={noteDocument.retry}>重新读取</button><button className="button secondary" onClick={()=>navigate('notes')}>返回知识库</button></div>:<ReadingPlaceholder/>}</div>}
+          </div>
+          {splitOpen&&<><div className="reader-column-divider" aria-hidden="true"/><div ref={relatedPaneRef} className={`reader-pane reader-pane-related ${trackingRelated?'is-active':''}`} onPointerDownCapture={()=>setActiveReaderPane('related')} onFocusCapture={()=>setActiveReaderPane('related')} onKeyDownCapture={()=>setActiveReaderPane('related')} onWheelCapture={()=>setActiveReaderPane('related')}>
+            {relatedNote?renderReader(relatedNote,true):<section className="kr-reader reader-loading" aria-label="关联笔记阅读区"><div className="kr-tabbar"><span className="related-note-tab">{relatedSummary?.title||'关联笔记'}</span><button className="kr-icon" aria-label="关闭右侧阅读" title="关闭右侧阅读" onClick={closeRelated}><X size={16}/></button></div>{relatedDocument.error?<div className="empty-state reader-missing" role="alert"><FileText size={32}/><strong>{relatedDocument.error}</strong><button className="button secondary" onClick={relatedDocument.retry}>重新读取</button></div>:<ReadingPlaceholder label="正在读取关联笔记"/>}</section>}
+          </div></>}
+        </div> : !storageReady ? <ReadingPlaceholder label="正在连接知识空间"/> : <>
         <div className="page-heading"><div><div className="heading-eyebrow">YOUR KNOWLEDGE, CONNECTED</div><h1>{titles[page]}{page==='overview'&&<span className="heading-sparkle">✧</span>}</h1><p>{descriptions[page]}</p></div>{page!=='reading-stats'&&<div className="heading-actions">{page==='overview'?<label className="range-select"><span className="calendar-mini"><i/><i/></span><select aria-label="统计时间范围" value={range} onChange={e=>setRange(e.target.value)}><option>近 30 天</option><option>近 7 天</option></select><ChevronDown size={13}/></label>:<button className="button secondary" onClick={openCreate}><Plus size={16}/>新建笔记</button>}<button className="button primary" onClick={openImport}><Upload size={16}/>导入笔记</button></div>}</div>
 
         {page==='overview'&&<>
@@ -524,7 +616,9 @@ export default function App() {
         <footer className="page-footer"><span>知屿<span className="footer-dot">·</span>让每一份知识，都有归处</span><span><span className="status-dot"/>共享知识库<span className="footer-dot">·</span>{new Intl.DateTimeFormat('zh-CN').format(new Date())}</span></footer>
       </main>
     </div>
+    {assistantOpen&&<div className="assistant-backdrop" onClick={()=>setAssistantOpen(false)} aria-hidden="true"/>}
     <Suspense fallback={null}>
+      {assistantMounted&&<AssistantPanel key={user?.id||'guest'} user={user} noteId={activeReaderPane==='related'&&relatedId?relatedId:selectedId} noteTitle={notes.find(note=>note.id===(activeReaderPane==='related'&&relatedId?relatedId:selectedId))?.title} open={assistantOpen} layout={assistantLayout} onClose={()=>setAssistantOpen(false)} onChanged={()=>{void refreshLibrary();}} onOpenNote={openNote} onLogin={openAccount}/>}
       {importOpen&&<ImportModal categories={allFolderPaths} open={importOpen} onClose={()=>setImportOpen(false)} onImport={handleImport}/>}
       {profileSettingsOpen&&user&&<ProfileSettings key={user.id} user={user} onClose={()=>setProfileSettingsOpen(false)} onUpdated={profileUpdated}/>}
       {avatarMember?.avatarUrl&&<AvatarViewer key={avatarMember.avatarUrl} name={avatarMember.name} src={avatarMember.avatarUrl} onClose={()=>setAvatarMember(null)}/>}

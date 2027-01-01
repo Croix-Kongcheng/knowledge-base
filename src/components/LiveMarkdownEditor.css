@@ -34,7 +34,7 @@
 .ne-live-editor .cm-live-heading-5,
 .ne-live-editor .cm-live-heading-6 { font-size: calc(var(--reading-font-size, 14px) + 1.5px); font-weight: 600; }
 .ne-live-editor .cm-live-inline-code { border-radius: 4px; background: var(--bg-hover, rgb(128 128 128 / 12%)); color: var(--accent, #a48cf9); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 1px 3px; }
-.ne-live-editor .cm-source-code-line { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--bg-hover, rgb(128 128 128 / 8%)); padding-inline: 12px; }
+.ne-live-editor .cm-source-code-line { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--code-foreground); background: var(--bg-hover, rgb(128 128 128 / 8%)); padding-inline: 12px; }
 .ne-live-editor .cm-live-link { color: var(--accent, #a48cf9); text-decoration: underline; text-underline-offset: 3px; }
 .ne-live-editor .cm-live-quote { color: var(--text-secondary, #a8a5b3); }
 .ne-live-editor .cm-selectionBackground,

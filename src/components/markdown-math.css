@@ -1,0 +1,16 @@
+/* KaTeX controls its internal script and fraction sizes. Only scale the root,
+   so reading, editor previews and AI replies use the same proportions. */
+.kr-markdown .katex,
+.ne-preview .katex,
+.assistant-message-body .katex {
+  font-size: 1.1em;
+}
+
+.kr-markdown .katex-display,
+.ne-preview .katex-display,
+.assistant-message-body .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 8px;
+}

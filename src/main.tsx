@@ -4,6 +4,7 @@ import App from './App';
 import './styles.css';
 import './themes.css';
 import './workspace.css';
+import './components/markdown-math.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode><App /></React.StrictMode>,

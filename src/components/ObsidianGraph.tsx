@@ -3,12 +3,14 @@ import * as echarts from 'echarts/core'
 import { GraphChart } from 'echarts/charts'
 import { TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
+import { LabelLayout } from 'echarts/features'
 import type { EChartsOption } from 'echarts'
 import { Maximize, Minus, Plus, RotateCcw, Search, Settings2, X } from 'lucide-react'
 import type { ImportedNote } from '../lib/importer'
 import { buildNoteGraph } from '../lib/graph'
+import { createGraphLabels } from '../lib/graphLabels'
 
-echarts.use([GraphChart, TooltipComponent, CanvasRenderer])
+echarts.use([GraphChart, TooltipComponent, CanvasRenderer, LabelLayout])
 
 const MAX_VISIBLE_NOTES = 800
 const number = (value: number) => value.toLocaleString('zh-CN')
@@ -24,6 +26,7 @@ export default function ObsidianGraph({ notes, onOpenNote, theme }: {
   const host = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLDivElement>(null)
   const chart = useRef<echarts.ECharts | null>(null)
+  const labelController = useRef<ReturnType<typeof createGraphLabels> | null>(null)
   const openNote = useRef(onOpenNote)
   openNote.current = onOpenNote
   const [palette, setPalette] = useState<GraphPalette>(defaultPalette)
@@ -90,6 +93,7 @@ export default function ObsidianGraph({ notes, onOpenNote, theme }: {
     if (!canvas.current) return
     const instance = echarts.init(canvas.current, undefined, { renderer: 'canvas', devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2) })
     chart.current = instance
+    labelController.current = createGraphLabels(instance, canvas.current)
     instance.on('click', (event) => {
       if (event.dataType === 'node') {
         const node = event.data as { id?: string }
@@ -99,7 +103,10 @@ export default function ObsidianGraph({ notes, onOpenNote, theme }: {
     let frame = 0
     const resize = () => {
       cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => instance.resize())
+      frame = requestAnimationFrame(() => {
+        instance.resize()
+        labelController.current?.refresh()
+      })
     }
     const observer = new ResizeObserver(resize)
     observer.observe(canvas.current)
@@ -108,6 +115,8 @@ export default function ObsidianGraph({ notes, onOpenNote, theme }: {
       cancelAnimationFrame(frame)
       observer.disconnect()
       window.removeEventListener('resize', resize)
+      labelController.current?.dispose()
+      labelController.current = null
       instance.dispose()
       chart.current = null
     }
@@ -137,6 +146,7 @@ export default function ObsidianGraph({ notes, onOpenNote, theme }: {
       type: 'graph',
       layout: 'force',
       roam: true,
+      roamTrigger: 'global',
       draggable: true,
       left: 20,
       right: 20,
@@ -169,35 +179,39 @@ export default function ObsidianGraph({ notes, onOpenNote, theme }: {
         position: 'bottom',
         distance: 5,
         color: palette.text,
-        opacity: 0.7,
-        fontSize: 12,
+        opacity: 0,
+        fontSize: 7.5,
         fontWeight: 400,
         formatter: ({ name }: { name: string }) => name.length > 23 ? `${name.slice(0, 23)}…` : name,
       },
-      labelLayout: { hideOverlap: true },
+      labelLayout: () => labelController.current?.layoutOptions() ?? { hideOverlap: true, fontSize: 7.5 },
       itemStyle: { borderWidth: 0 },
       lineStyle: { color: palette.edge, width: 0.7, opacity: lineOpacity, curveness: 0 },
       emphasis: {
         focus: 'adjacency',
         scale: 1.4,
         itemStyle: { color: palette.accent },
-        label: { show: true, color: palette.accent, opacity: 1 },
+        label: { show: true, color: palette.accent, opacity: 1, fontSize: 12 },
         lineStyle: { color: palette.accent, opacity: 0.7, width: 1 },
       },
-      blur: { itemStyle: { opacity: 0.16 }, lineStyle: { opacity: 0.035 }, label: { opacity: 0.08 } },
+      blur: { itemStyle: { opacity: 0.16 }, lineStyle: { opacity: 0.035 }, label: { opacity: 0 } },
     }],
   }), [palette, repulsion, linkLength, visible, graph, nodeSize, colorGroups, categories, showLabels, lineOpacity])
 
   useEffect(() => {
     chart.current?.setOption(option, { replaceMerge: ['series'] })
-  }, [option])
+    labelController.current?.refresh(showLabels, `知识图谱，${number(visible.nodes.length)} 篇笔记、${number(visible.links.length)} 条关联。`)
+  }, [option, showLabels, visible.nodes.length, visible.links.length])
 
   const zoom = (amount: number) => {
     const instance = chart.current
     if (!instance) return
     instance.dispatchAction({ type: 'graphRoam', seriesIndex: 0, zoom: amount, originX: instance.getWidth() / 2, originY: instance.getHeight() / 2 })
   }
-  const resetView = () => chart.current?.setOption({ series: [{ id: 'notes-network', zoom: 1, center: ['50%', '50%'] }] })
+  const resetView = () => {
+    chart.current?.setOption({ series: [{ id: 'notes-network', zoom: 1, center: ['50%', '50%'] }] })
+    labelController.current?.refresh(showLabels, `知识图谱，${number(visible.nodes.length)} 篇笔记、${number(visible.links.length)} 条关联。`)
+  }
   const resetSettings = () => {
     setQuery(''); setShowOrphans(true); setColorGroups(false); setShowLabels(true)
     setNodeSize(1); setLineOpacity(0.45); setRepulsion(170); setLinkLength(85)
@@ -206,7 +220,7 @@ export default function ObsidianGraph({ notes, onOpenNote, theme }: {
 
   return <section ref={host} className="obsidian-graph" aria-label="知识库关系图谱">
     <style>{graphStyles}</style>
-    <div ref={canvas} className="obsidian-graph-canvas" role="img" aria-label={`知识图谱，${number(visible.nodes.length)} 篇笔记、${number(visible.links.length)} 条关联。拖动节点，滚轮缩放，点击节点打开知识库文档。`} />
+    <div ref={canvas} className="obsidian-graph-canvas" role="img" aria-label={`知识图谱，${number(visible.nodes.length)} 篇笔记、${number(visible.links.length)} 条关联。当前缩放 100%。拖动节点，滚轮缩放，点击节点打开知识库文档。`} />
     <div className="obsidian-graph-caption"><span className="obsidian-graph-dot" />关系图谱<span>仅显示文档中的真实链接</span></div>
     <button className="obsidian-graph-settings-toggle" type="button" aria-label={controlsOpen ? '收起图谱设置' : '展开图谱设置'} aria-expanded={controlsOpen} onClick={() => setControlsOpen(!controlsOpen)}><Settings2 size={16} /></button>
     {controlsOpen && <aside className="obsidian-graph-controls" aria-label="图谱设置">

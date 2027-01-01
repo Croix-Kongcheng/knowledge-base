@@ -6,6 +6,8 @@ import { syntaxTree } from '@codemirror/language';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { assetIdFromReference } from '../lib/assets';
 import { useReadingPreferences } from '../lib/useReadingPreferences';
+import { editorCodeHighlighting } from '../lib/editorCodeHighlighting';
+import './markdown-code.css';
 import './LiveMarkdownEditor.css';
 
 export interface LiveMarkdownHandle {
@@ -278,7 +280,7 @@ function buildPreview(state: EditorState, attachments: Attachments): DecorationS
       }
       if (/^(?:FencedCode|CodeBlock|HTMLBlock)$/.test(name)) {
         for (let line = doc.lineAt(from); line.from <= to; line = doc.lineAt(line.to + 1)) {
-          ranges.push(Decoration.line({ class: 'cm-source-code-line' }).range(line.from));
+          ranges.push(Decoration.line({ class: 'cm-source-code-line syntax-code' }).range(line.from));
           if (line.to >= to || line.to === doc.length) break;
         }
         return false;
@@ -410,6 +412,7 @@ const LiveMarkdownEditor = forwardRef<LiveMarkdownHandle, LiveMarkdownEditorProp
         doc: value,
         extensions: [
           markdown({ base: markdownLanguage, completeHTMLTags: false, pasteURLAsLink: false }),
+          editorCodeHighlighting,
           imageHistoryEffects, drawSelection(), dropCursor(), EditorView.lineWrapping,
           placeholder('写下你的想法…支持 Markdown，也可以直接粘贴图片'),
           keymap.of([

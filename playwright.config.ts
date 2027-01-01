@@ -4,7 +4,7 @@ export default defineConfig({
   testDir: './tests',
   // The earlier IndexedDB-only UI snapshots remain as migration references.
   // Current acceptance tests exercise the shared service and protected writes.
-  testMatch: ['**/permissions.spec.ts', '**/privacy-import.spec.ts', '**/navigation.spec.ts', '**/reading-settings.spec.ts', '**/directory-move.spec.ts', '**/directory-context.spec.ts', '**/profile.spec.ts', '**/note-tabs.spec.ts', '**/import-titles.spec.ts', '**/fast-loading.spec.ts', '**/linked-import.spec.ts', '**/linked-import-parser.spec.ts', '**/avatar.spec.ts', '**/reading-analytics.spec.ts', '**/import-overwrite.spec.ts', '**/auto-account.spec.ts', '**/live-editor.spec.ts'],
+  testMatch: ['**/note-export.spec.ts', '**/ai-annotations.spec.ts', '**/permissions.spec.ts', '**/privacy-import.spec.ts', '**/navigation.spec.ts', '**/reading-settings.spec.ts', '**/directory-move.spec.ts', '**/directory-context.spec.ts', '**/profile.spec.ts', '**/note-tabs.spec.ts', '**/import-titles.spec.ts', '**/fast-loading.spec.ts', '**/linked-import.spec.ts', '**/linked-import-parser.spec.ts', '**/avatar.spec.ts', '**/reading-analytics.spec.ts', '**/import-overwrite.spec.ts', '**/auto-account.spec.ts', '**/live-editor.spec.ts', '**/math-rendering.spec.ts', '**/note-render-links.spec.ts', '**/markdown-rendering.spec.ts', '**/graph-interaction.spec.ts', '**/code-highlighting.spec.ts', '**/split-reading.spec.ts'],
   timeout: 90_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,

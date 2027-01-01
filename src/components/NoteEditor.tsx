@@ -1,5 +1,5 @@
 import { useReadingPreferences } from '../lib/useReadingPreferences';
-import { useEffect, useRef, useState, type ComponentProps, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent } from 'react';
 import { Bold, Check, Code2, Eye, FileText, Hash, ImagePlus, Italic, Link2, List, LoaderCircle, PencilLine, Quote, Table2, X } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -12,6 +12,10 @@ import { getFolderPath, getNotePath } from '../lib/library';
 import { assetIdFromReference, useAssetUrl } from '../lib/assets';
 import LiveMarkdownEditor, { type LiveMarkdownHandle } from './LiveMarkdownEditor';
 import { deleteEditorImages, uploadEditorImage, type EditorImageAsset } from '../lib/editorImages';
+import { prepareNoteMarkdown } from '../lib/renderLinks';
+import MarkdownCodeBlock from './MarkdownCodeBlock';
+
+const EMPTY_NOTES: ImportedNote[] = [];
 
 export type NoteDraft = Pick<ImportedNote, 'title' | 'content' | 'category' | 'tags' | 'path' | 'attachments' | 'attachmentSizes'>;
 
@@ -22,6 +26,7 @@ type NoteEditorProps = {
   categories?: string[];
   initialCategory?: string;
   existingNote?: ImportedNote;
+  notes?: ImportedNote[];
   inline?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
   onBusyChange?: (busy: boolean) => void;
@@ -56,13 +61,17 @@ function PreviewLink({ href, children, ...props }: ComponentProps<'a'>) {
   }}>{children}</a>;
 }
 
-export default function NoteEditor({ open, onClose, onSave, categories = [], initialCategory, existingNote, inline = false, onDirtyChange, onBusyChange }: NoteEditorProps) {
+export default function NoteEditor({ open, onClose, onSave, categories = [], initialCategory, existingNote, notes = EMPTY_NOTES, inline = false, onDirtyChange, onBusyChange }: NoteEditorProps) {
   const { preferences } = useReadingPreferences();
   const [title, setTitle] = useState('');
   const [content, setContent] = useState(existingNote?.content || '');
   const [category, setCategory] = useState('');
   const [tags, setTags] = useState('');
   const [tab, setTab] = useState<'edit' | 'source' | 'preview'>('edit');
+  const previewContent = useMemo(() => tab !== 'preview' ? '' : prepareNoteMarkdown(content, existingNote || {
+    id: 'unsaved-note', title, content, category, tags: [], updatedAt: '', author: '', avatar: '', color: '',
+    path: `${category ? `${category}/` : ''}${title || '未命名'}.md`,
+  }, notes), [tab, content, existingNote, notes, title, category]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(0);
@@ -374,7 +383,7 @@ export default function NoteEditor({ open, onClose, onSave, categories = [], ini
               const files = [...event.clipboardData.items].filter(item => item.kind === 'file' && item.type.startsWith('image/')).map(item => item.getAsFile()).filter((file): file is File => Boolean(file));
               if (files.length) { event.preventDefault(); void pasteImages(files); }
             }}/>}
-            {tab === 'preview' && <div className="ne-preview" role="tabpanel">{content.trim() ? <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[[rehypeKatex, { strict: false, throwOnError: false }]]} urlTransform={url => assetIdFromReference(url) || /^(?:https?:|mailto:|#|data:(?:image\/(?:png|jpe?g|gif|webp|svg\+xml|avif|bmp)|application\/pdf|text\/(?:plain|csv)|audio\/[a-z0-9.+-]+|video\/[a-z0-9.+-]+);base64,)/i.test(url) ? url : undefined} components={{ img: ({ node: _node, ...props }) => <PreviewImage {...props}/>, a: ({ node: _node, ...props }) => <PreviewLink {...props}/> }}>{content}</ReactMarkdown> : <div className="ne-preview-empty">写下一点内容，就能在这里预览</div>}</div>}
+            {tab === 'preview' && <div className="ne-preview" role="tabpanel">{content.trim() ? <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[[rehypeKatex, { strict: false, throwOnError: false }]]} urlTransform={url => assetIdFromReference(url) || /^(?:https?:|mailto:|#|data:(?:image\/(?:png|jpe?g|gif|webp|svg\+xml|avif|bmp)|application\/pdf|text\/(?:plain|csv)|audio\/[a-z0-9.+-]+|video\/[a-z0-9.+-]+);base64,)/i.test(url) ? url : undefined} components={{ pre: ({ node: _node, ...props }) => <MarkdownCodeBlock {...props}/>, img: ({ node: _node, ...props }) => <PreviewImage {...props}/>, a: ({ node: _node, ...props }) => <PreviewLink {...props}/> }}>{previewContent}</ReactMarkdown> : <div className="ne-preview-empty">写下一点内容，就能在这里预览</div>}</div>}
             <div className="ne-editor-bottom"><span>{uploading > 0 ? <span role="status" aria-live="polite"><LoaderCircle size={12} className="ne-spinner"/> 正在上传图片…{uploading > 1 ? `（${uploading} 张）` : ''}</span> : tab === 'edit' ? '实时预览 · Ctrl / ⌘ + V 粘贴图片' : 'Markdown · Ctrl / ⌘ + V 粘贴图片'}</span><span>{content.length.toLocaleString('zh-CN')} 字符</span></div>
           </div>
           </fieldset>

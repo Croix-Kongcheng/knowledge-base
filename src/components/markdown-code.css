@@ -1,0 +1,100 @@
+:root,
+[data-theme="light"] {
+  --code-foreground: #24292e;
+  --code-keyword: #0000ff;
+  --code-control: #af00db;
+  --code-string: #a31515;
+  --code-comment: #008000;
+  --code-number: #098658;
+  --code-function: #795e26;
+  --code-type: #267f99;
+  --code-variable: #001080;
+  --code-tag: #800000;
+  --code-attribute: #e50000;
+  --code-symbol: #a31515;
+  --code-deleted: #a1260d;
+  --code-inserted: #147d29;
+  --code-bracket-0: #0431fa;
+  --code-bracket-1: #8b008b;
+  --code-bracket-2: #006b4b;
+}
+
+[data-theme="obsidian"] {
+  --code-foreground: #d4d4d4;
+  --code-keyword: #569cd6;
+  --code-control: #c586c0;
+  --code-string: #ce9178;
+  --code-comment: #6a9955;
+  --code-number: #b5cea8;
+  --code-function: #dcdcaa;
+  --code-type: #4ec9b0;
+  --code-variable: #9cdcfe;
+  --code-tag: #569cd6;
+  --code-attribute: #9cdcfe;
+  --code-symbol: #d7ba7d;
+  --code-deleted: #f48771;
+  --code-inserted: #b5cea8;
+  --code-bracket-0: #ffd700;
+  --code-bracket-1: #da70d6;
+  --code-bracket-2: #179fff;
+}
+
+.kr-markdown pre.markdown-code-block code.syntax-code,
+.ne-preview pre.markdown-code-block code.syntax-code {
+  display: block;
+  padding: 0;
+  background: transparent;
+  color: var(--code-foreground);
+  font-family: 'Cascadia Code', 'SFMono-Regular', Consolas, monospace;
+  font-size: inherit;
+  line-height: inherit;
+  white-space: pre;
+  tab-size: 4;
+}
+
+.syntax-code .token {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.syntax-code .comment,
+.syntax-code .prolog,
+.syntax-code .doctype,
+.syntax-code .cdata { color: var(--code-comment); }
+.syntax-code .punctuation,
+.syntax-code .operator { color: var(--code-foreground); }
+.syntax-code .keyword,
+.syntax-code .atrule { color: var(--code-keyword); }
+.syntax-code .control-flow,
+.syntax-code .flow-control { color: var(--code-control); }
+.syntax-code .boolean,
+.syntax-code .number,
+.syntax-code .constant { color: var(--code-number); }
+.syntax-code .string,
+.syntax-code .char,
+.syntax-code .attr-value,
+.syntax-code .regex,
+.syntax-code .regex-source { color: var(--code-string); }
+.syntax-code .property,
+.syntax-code .variable,
+.syntax-code .parameter { color: var(--code-variable); }
+.syntax-code .function,
+.syntax-code .function-name { color: var(--code-function); }
+.syntax-code .class-name,
+.syntax-code .builtin,
+.syntax-code .namespace { color: var(--code-type); }
+.syntax-code .tag,
+.syntax-code .selector { color: var(--code-tag); }
+.syntax-code .attr-name { color: var(--code-attribute); }
+.syntax-code .symbol,
+.syntax-code .escape,
+.syntax-code .escape-sequence { color: var(--code-symbol); }
+.syntax-code .deleted { color: var(--code-deleted); }
+.syntax-code .inserted { color: var(--code-inserted); }
+.syntax-code .important,
+.syntax-code .bold { font-weight: 600; }
+.syntax-code .italic { font-style: italic; }
+.syntax-code .syntax-bracket.bracket-depth-0 { color: var(--code-bracket-0); }
+.syntax-code .syntax-bracket.bracket-depth-1 { color: var(--code-bracket-1); }
+.syntax-code .syntax-bracket.bracket-depth-2 { color: var(--code-bracket-2); }
